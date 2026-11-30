@@ -1,6 +1,7 @@
 import type { UIMessage } from "ai";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { INTERRUPTED_PART_TYPE } from "@/lib/transcript-rows";
 
 function Markdown({ children }: { children: string }) {
   return (
@@ -52,6 +53,13 @@ export function Message({
         }
         if (part.type === "text" && part.text) {
           return <Markdown key={i}>{part.text}</Markdown>;
+        }
+        if (part.type === INTERRUPTED_PART_TYPE) {
+          return (
+            <p key={i} className="text-sm text-muted italic">
+              Response interrupted
+            </p>
+          );
         }
         return null;
       })}

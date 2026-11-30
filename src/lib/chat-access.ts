@@ -1,30 +1,84 @@
 import "server-only";
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { requireUserId } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
 
 /**
- * Chat ownership, keyed on the signed-in Supabase user.
+ * Chat ownership, backed by the `chats` table.
  *
- * Chat ids are prefixed with a hash of the owner's user id, so a user can only
- * start or resume sessions for chats they created, from any device. When chats
- * are saved to a table, check ownership against that table instead.
+ * Every query here runs as the signed-in user, so row-level security already
+ * hides other users' chats; the explicit `user_id` filters are a second check
+ * that keeps working if a policy is ever loosened. A chat row must exist
+ * before its Trigger.dev session can start, which is also what lets the
+ * agent write messages without knowing who the user is.
  */
 
-function ownerPrefix(userId: string) {
-  return createHash("sha256").update(userId).digest("hex").slice(0, 16);
+const chatIdSchema = z.uuid();
+
+/** Whether `value` has the shape of a chat id (so it's safe to query with). */
+export function isChatId(value: string) {
+  return chatIdSchema.safeParse(value).success;
 }
 
-/** Mint a new chat id owned by the signed-in user. Call from a server action. */
-export async function createOwnedChatId() {
+/**
+ * The signed-in user's most recently active chat that has been used (it has a
+ * title, which the agent sets when it saves the first message), or null.
+ */
+export async function getLatestChat() {
   const userId = await requireUserId();
-  return `${ownerPrefix(userId)}-${randomUUID()}`;
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("chats")
+    .select("id")
+    .eq("user_id", userId)
+    .not("title", "is", null)
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? { id: data.id as string } : null;
+}
+
+/**
+ * Create a chat owned by the signed-in user and return its id.
+ *
+ * Always a new chat, never a reused blank one: a chat whose agent session has
+ * started stays pinned to the agent version it started on, and "blank" can't
+ * tell whether a session exists, so reusing it could hand back a session
+ * running old code. Blank chats aren't listed in the sidebar, so extra rows
+ * are invisible.
+ */
+export async function createOwnedChat(): Promise<string> {
+  const userId = await requireUserId();
+  const supabase = await createClient();
+  const id = randomUUID();
+  const { error } = await supabase
+    .from("chats")
+    .insert({ id, user_id: userId });
+  if (error) throw error;
+  return id;
+}
+
+/** Whether the signed-in user owns `chatId`. Throws `UnauthorizedError` when signed out. */
+export async function ownsChat(chatId: string) {
+  const userId = await requireUserId();
+  if (!isChatId(chatId)) return false;
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("chats")
+    .select("id")
+    .eq("id", chatId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  return data !== null;
 }
 
 /** Throw unless a user is signed in and owns `chatId`. */
 export async function requireChatOwner(chatId: string) {
-  const userId = await requireUserId();
-  if (!chatId.startsWith(`${ownerPrefix(userId)}-`)) {
+  if (!(await ownsChat(chatId))) {
     throw new Error("Not authorized for this chat");
   }
 }
