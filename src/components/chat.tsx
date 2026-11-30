@@ -7,6 +7,7 @@ import type { UIMessage } from "ai";
 import { useTriggerChatTransport } from "@trigger.dev/sdk/chat/react";
 import {
   createChat,
+  getSearchUsage,
   listMyChats,
   mintChatAccessToken,
   startChatSession,
@@ -18,6 +19,7 @@ import { UnsavedNotice } from "@/components/unsaved-notice";
 import { AGENT_PROBLEM_PART, CHAT_AGENT_ID } from "@/lib/chat-config";
 import { callAction, toAppError, type AppError } from "@/lib/errors";
 import type { ChatSummary } from "@/lib/chat-store";
+import { isLow, type ToolUsage } from "@/lib/tool-quota";
 import type { cosmicChat } from "@/trigger/chat";
 import type { AgentProblem } from "@/trigger/problems";
 
@@ -51,6 +53,8 @@ export function ChatApp({
   const [unsaved, setUnsaved] = useState(false);
   const [agentProblems, setAgentProblems] = useState<AgentProblem[]>([]);
   const [listError, setListError] = useState<AppError | null>(null);
+  const [usage, setUsage] = useState<ToolUsage | null>(null);
+  const [usageError, setUsageError] = useState<AppError | null>(null);
   const [notice, setNotice] = useState<{
     title: string;
     error: AppError;
@@ -70,17 +74,44 @@ export function ChatApp({
     return result.data;
   }, []);
 
+  // Reload how many free web searches are left. A failure is shown under the
+  // composer with debug info, never left as a blank or stale number.
+  const refreshUsage = useCallback(async () => {
+    const result = await callAction("client.getSearchUsage", getSearchUsage);
+    if (!result.ok) {
+      setUsageError(result.error);
+      return;
+    }
+    setUsageError(null);
+    setUsage(result.data);
+  }, []);
+
+  useEffect(() => {
+    // First load. (Later refreshes go through refreshUsage.)
+    let cancelled = false;
+    void callAction("client.getSearchUsage", getSearchUsage).then((result) => {
+      if (cancelled) return;
+      if (result.ok) setUsage(result.data);
+      else setUsageError(result.error);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // A reply started or a turn ended: reload the list. After a turn, a chat that
   // still has no title wasn't saved by the agent, so say so.
   const handleActivity = useCallback(
     async (phase: "started" | "finished") => {
+      // A turn may have used a search: refresh the count when it ends.
+      if (phase === "finished") void refreshUsage();
       const list = await refreshChats();
       if (!list) return;
       const saved = chatId !== null && list.some((c) => c.id === chatId);
       if (saved) setUnsaved(false);
       else if (phase === "finished") setUnsaved(true);
     },
-    [chatId, refreshChats],
+    [chatId, refreshChats, refreshUsage],
   );
 
   const handleAgentProblem = useCallback((problem: AgentProblem) => {
@@ -212,6 +243,9 @@ export function ChatApp({
             initialMessages={initialMessages}
             onActivity={handleActivity}
             onAgentProblem={handleAgentProblem}
+            usage={usage}
+            usageError={usageError}
+            onRetryUsage={() => void refreshUsage()}
           />
         )}
       </div>
@@ -224,6 +258,9 @@ function ChatSession({
   initialMessages,
   onActivity,
   onAgentProblem,
+  usage,
+  usageError,
+  onRetryUsage,
 }: {
   chatId: string;
   initialMessages: UIMessage[];
@@ -231,6 +268,10 @@ function ChatSession({
   onActivity: (phase: "started" | "finished") => void;
   /** Called when the agent reports that it couldn't save or load this chat. */
   onAgentProblem: (problem: AgentProblem) => void;
+  /** Free web searches left this month; null until loaded. */
+  usage: ToolUsage | null;
+  usageError: AppError | null;
+  onRetryUsage: () => void;
 }) {
   const transport = useTriggerChatTransport<typeof cosmicChat>({
     task: CHAT_AGENT_ID,
@@ -289,7 +330,12 @@ function ChatSession({
   function send(text: string) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
-    void sendMessage({ text: trimmed });
+    // The browser's time zone rides along as message metadata. The agent adds
+    // the send time itself (server clock) and keeps the zone only if it's real.
+    void sendMessage({
+      text: trimmed,
+      metadata: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    });
     setInput("");
   }
 
@@ -384,10 +430,40 @@ function ChatSession({
             </button>
           )}
         </form>
+        {usageError && (
+          <ErrorNotice
+            className="mx-auto mt-2 max-w-3xl"
+            title="Couldn't load the web search allowance"
+            error={usageError}
+            tone="warning"
+            onRetry={onRetryUsage}
+          />
+        )}
         <p className="mt-2 text-center text-xs text-muted">
+          {usage && <SearchAllowance usage={usage} />}
           Cosmic can make mistakes. Check important info.
         </p>
       </footer>
     </>
+  );
+}
+
+/** "Free web searches left this month: 412 of 1,000", amber when low or used up. */
+function SearchAllowance({ usage }: { usage: ToolUsage }) {
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  const low = isLow(usage);
+  const resets = new Date(`${usage.resetsOn}T00:00:00Z`).toLocaleDateString(
+    "en-US",
+    { month: "short", day: "numeric", timeZone: "UTC" },
+  );
+  return (
+    <span
+      data-testid="search-allowance"
+      className={`mb-1 block ${low ? "font-medium text-amber-600 dark:text-amber-400" : ""}`}
+    >
+      {usage.remaining === 0
+        ? `No free web searches left this month (resets ${resets}).`
+        : `Free web searches left this month: ${fmt(usage.remaining)} of ${fmt(usage.limit)}${low ? " (running low)" : ""}`}
+    </span>
   );
 }

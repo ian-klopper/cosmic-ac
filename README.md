@@ -34,6 +34,9 @@ Trigger.dev chat.agent (src/trigger/chat.ts) ──► Claude via @ai-sdk/anthro
 | `src/proxy.ts`                      | Refreshes the Supabase session cookie on every request         |
 | `src/components/chat.tsx`           | Chat UI: message list, composer, stop, new chat                |
 | `src/components/message.tsx`        | Renders a message (Markdown, collapsible thinking)             |
+| `src/trigger/tools/`                | Agent tools: `webSearch`, `fetchPage`, `callApi`, SSRF guard   |
+| `src/trigger/guards.ts`             | Step cap and token budget that stop a runaway tool loop        |
+| `src/lib/time-context.ts`           | Server-side message timestamps and the hidden time context     |
 | `trigger.config.ts`                 | Trigger.dev project config                                     |
 
 ## Getting started
@@ -73,6 +76,30 @@ Requires Node.js 20.9+ (22 recommended), a [Trigger.dev](https://cloud.trigger.d
    ```
 
 7. Open http://localhost:3000, sign in, and send a message. You should see the reply stream in and a run appear in the Trigger.dev dashboard.
+
+## Agent tools and time awareness
+
+The agent has three tools (`src/trigger/tools/`). It reads untrusted web content, so it must **never** be given a tool that writes, sends or spends without a human approval step.
+
+| Tool        | What it does                                                                                                                     | Needs                   |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `webSearch` | Tavily search; returns title, URL and a short snippet                                                                            | `TAVILY_API_KEY`        |
+| `fetchPage` | Fetches a public URL (every redirect re-checked), converts it to Markdown, falls back to Jina Reader for JS-only pages           | optional `JINA_API_KEY` |
+| `callApi`   | Picks an API from a fixed registry (`apis.ts`; Open-Meteo weather to start) with a TTL cache; the model never sees hosts or keys | none for Open-Meteo     |
+
+`fetchPage` refuses non-http(s) URLs, URLs with credentials, `localhost`/internal names, and any host that resolves to a private, loopback, link-local, CGNAT or metadata address (including IPv4-mapped IPv6). **Known gap:** DNS is checked and then resolved again by `fetch`, so a hostile DNS server could rebind between the two. Pin the checked IP into the connection or switch to an allowlist before opening the agent to an audience you don't trust.
+
+`fetchPage` lets the agent choose how much it reads: the first 6,000 characters by default; `focus` (keywords) to get only the best-matching sections from anywhere on the page; `offset` to continue or jump to a heading from the outline it gets for long pages; `maxChars` (500–40,000) for a bigger window. Extracted pages are cached in memory for 10 minutes, so follow-up reads don't re-download them. The cap is 40,000 characters (about 10k tokens) per read.
+
+A tool failure never throws (a throw would make Trigger.dev retry and re-pay every model call). It is returned as `{ error, message, errorId, scope, at }`, logged to the run trace, and shown in the chat as a warning with **Debug info**. One answer is capped at 8 steps and a token budget (`AGENT_TURN_TOKEN_BUDGET`, default 250,000).
+
+**Time.** The server stamps each user message with `metadata.sentAt` (its own clock; the browser's time zone rides along as `metadata.timeZone`). Before each model call a `<time_context>` block (send time, and time since the previous message) is added to the model's copy of every user message. It is never saved, streamed or shown.
+
+Set `TAVILY_API_KEY` (and optionally `JINA_API_KEY`) in `.env.local` for dev and as secret Trigger.dev environment variables for `prod`, then run `npm run deploy:trigger`. Set billing limits and alerts in Trigger.dev, and a monthly cap at the LLM provider.
+
+**Free-search budget.** Tavily's free tier is 1,000 searches a month for the whole account, so each `webSearch` first claims one use from a counter in Postgres (`tool_usage`, one row per month, UTC; `claim_tool_use()` is atomic and refuses past the limit). The agent is told how many are left in a hidden `<tool_budget>` block on the newest user message and after each search, and its system prompt tells it to be frugal when low, push back on requests that would burn many, and say so when none are left. The chat shows "Free web searches left this month: N of 1,000" under the composer (amber when low). It counts attempts, so a search that fails after being claimed still uses one. If the count can't be read the search is refused with a visible error (fail closed). Change the limit with `WEB_SEARCH_MONTHLY_LIMIT` (set in both Trigger.dev and Vercel). **Apply `supabase/migrations/20261130000200_tool_usage.sql` before deploying.**
+
+Run the unit tests (SSRF guard, tools, time context, stop conditions) with `npm test`.
 
 ## Authentication
 
