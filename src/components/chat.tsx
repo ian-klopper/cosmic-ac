@@ -289,7 +289,12 @@ function ChatSession({
   function send(text: string) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
-    void sendMessage({ text: trimmed });
+    // The browser's time zone rides along as message metadata. The agent adds
+    // the send time itself (server clock) and keeps the zone only if it's real.
+    void sendMessage({
+      text: trimmed,
+      metadata: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    });
     setInput("");
   }
 

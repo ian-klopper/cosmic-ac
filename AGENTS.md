@@ -34,6 +34,9 @@ Cosmic is a ChatGPT/Claude-style chat app.
 - **Auth:** Supabase Auth (GitHub OAuth + email magic link), server-side only via `@supabase/ssr`. `src/proxy.ts` refreshes the session cookie; `src/lib/auth.ts` (`getCurrentUser`, `requireUserId`) is the only place that reads identity. Every server action must re-check the session itself.
 - **Persistence:** chats live in Supabase Postgres (`chats`, `messages`; schema in `supabase/migrations/`, applied by hand). The agent saves each turn through the transcript storage in `src/trigger/transcript-storage.ts` using the secret key; the web app reads and creates chats as the signed-in user under RLS.
 - **Ownership:** `src/lib/chat-access.ts` creates the `chats` row and checks the signed-in user owns a chat; a chat's row must exist before its session can start.
+- **Agent tools:** `webSearch`, `fetchPage`, `callApi` live in `src/trigger/tools/` (env: `TAVILY_API_KEY`, optional `JINA_API_KEY`). Tools return structured failures (`src/lib/tool-failure.ts`) instead of throwing, because a throw retries the run and re-pays every model call. Every URL goes through `assertPublicUrl()` (SSRF guard). The agent reads untrusted content: never add a write, send or spend tool without a human approval step. Limits are in `src/trigger/guards.ts`.
+- **Time awareness:** `onValidateMessages` stamps `metadata.sentAt` (server clock); `withTimeContext()` adds a hidden `<time_context>` block to the model's copy of user messages only (`src/lib/time-context.ts`). Never put it in UI messages.
+- **Unit tests:** `npm test` (Node's built-in runner, `*.test.ts`; relative imports in tested files need `.ts`).
 - **Two processes in dev:** `npm run dev` (Next.js) and `npm run dev:trigger` (Trigger.dev worker).
-- **Checks:** `npm run format:check && npm run lint && npm run typecheck && npm run build` (same as CI).
+- **Checks:** `npm run format:check && npm run lint && npm test && npm run typecheck && npm run build` (same as CI).
 - Code under `src/trigger/` is bundled by the Trigger.dev CLI, not Next.js. Use relative imports there, and never import it into client code except as `import type`.
