@@ -71,7 +71,7 @@ Requires Node.js 20.9+ (22 recommended), a [Trigger.dev](https://cloud.trigger.d
 
 Sign-in uses [Supabase Auth](https://supabase.com/docs/guides/auth) with GitHub OAuth and email magic links. Signed-out visitors see a sign-in screen instead of the composer, and every chat server action re-checks the session: a signed-out call throws `UnauthorizedError`, and a call for a chat another user created throws `Not authorized for this chat`.
 
-All Supabase calls happen on the server (server actions, the callback route and the proxy); there is no browser Supabase client. Identity comes from `supabase.auth.getClaims()`, which verifies the access token rather than trusting the cookie.
+All Supabase calls happen on the server (server actions, the callback route and the proxy); there is no browser Supabase client, so the Supabase variables have no `NEXT_PUBLIC_` prefix and never reach the browser. Identity comes from `supabase.auth.getClaims()`, which verifies the access token rather than trusting the cookie.
 
 In the Supabase dashboard (Authentication):
 
@@ -101,10 +101,10 @@ CI (`.github/workflows/ci.yml`) runs format check, lint, typecheck and build on 
 
 The app is two deployments that talk to each other: the web app on Vercel, and the chat agent on Trigger.dev. Vercel never calls Claude; the agent does.
 
-| Piece   | Where                                                   | Needs                                                                                                                     | How it deploys                              |
-| ------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| Web app | Vercel project `cosmic-ac`                              | `TRIGGER_SECRET_KEY` = the **prod** key (`tr_prod_…`), `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Automatically on push to the default branch |
-| Agent   | Trigger.dev project `proj_ejdmkdskqtwnufgpzhzj`, `prod` | `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`)                                                                    | `npm run deploy:trigger` (manual)           |
+| Piece   | Where                                                   | Needs                                                                                             | How it deploys                              |
+| ------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| Web app | Vercel project `cosmic-ac`                              | `TRIGGER_SECRET_KEY` = the **prod** key (`tr_prod_…`), `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Automatically on push to the default branch |
+| Agent   | Trigger.dev project `proj_ejdmkdskqtwnufgpzhzj`, `prod` | `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`)                                            | `npm run deploy:trigger` (manual)           |
 
 - Set each variable in its own dashboard. Vercel only reads new variables on the next deployment, so redeploy after changing them. Trigger.dev variables apply to new runs, so start a **New chat** after changing them.
 - Deploy the agent whenever `src/trigger/` changes. Pushing only redeploys the web app.
@@ -115,7 +115,7 @@ Before making it public (custom domain, or protection turned off), note that any
 ### Troubleshooting
 
 - **`ApiClientMissingError` in Vercel logs:** `TRIGGER_SECRET_KEY` isn't set for that deployment. Set it and redeploy.
-- **`Missing NEXT_PUBLIC_SUPABASE_URL…`:** the Supabase variables aren't set for that deployment. `NEXT_PUBLIC_` values are inlined at build time, so redeploy after setting them.
+- **`Missing SUPABASE_URL…`:** the Supabase variables aren't set for that deployment. Set them and redeploy.
 - **Sign-in returns to "That sign-in link is invalid or has expired":** the link was already used, expired, or (PKCE) was opened in a different browser. A redirect to the Site URL instead of `/auth/callback` means the callback URL isn't in Supabase's Redirect URLs.
 - **No reply, and the run trace shows `invalid x-api-key`:** the agent's `ANTHROPIC_API_KEY` in Trigger.dev is wrong. A valid key starts with `sk-ant-` (from console.anthropic.com → API keys).
 - Run traces are in the Trigger.dev dashboard, or via `npx trigger.dev@latest runs list --env prod` and the Trigger.dev MCP server's `get_run_details`.
