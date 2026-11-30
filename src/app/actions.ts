@@ -2,7 +2,7 @@
 
 import { auth } from "@trigger.dev/sdk";
 import { chat } from "@trigger.dev/sdk/ai";
-import { createOwnedChatId, requireChatOwner } from "@/lib/chat-access";
+import { createOwnedChat, requireChatOwner } from "@/lib/chat-access";
 import { CHAT_AGENT_ID } from "@/lib/chat-config";
 import type { cosmicChat } from "@/trigger/chat";
 
@@ -14,7 +14,7 @@ const startSession =
 
 /** Create a new, empty chat owned by the signed-in user. */
 export async function createChat() {
-  return createOwnedChatId();
+  return createOwnedChat();
 }
 
 /** Called by the transport on the first message to create the durable session. */

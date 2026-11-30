@@ -2,6 +2,7 @@ import { chat } from "@trigger.dev/sdk/ai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { stepCountIs } from "ai";
 import { CHAT_AGENT_ID } from "../lib/chat-config";
+import { supabaseTranscriptStorage } from "./transcript-storage";
 
 const MODEL = process.env.ANTHROPIC_MODEL ?? "claude-opus-5-5";
 
@@ -10,11 +11,13 @@ Answer clearly and directly. Use Markdown for structure when it helps (lists, ta
 
 /**
  * The chat agent. Each conversation runs as one long-lived Trigger.dev task:
- * it wakes when a message arrives, keeps history server-side, and survives
- * refreshes, deploys and crashes.
+ * it wakes when a message arrives and survives refreshes, deploys and crashes.
+ * The conversation is saved to Postgres by `supabaseTranscriptStorage`, so it
+ * can be reopened and continued later, even by a fresh run.
  */
 export const cosmicChat = chat.agent({
   id: CHAT_AGENT_ID,
+  storage: supabaseTranscriptStorage,
   run: async ({ messages, signal, streamText }) => {
     return streamText({
       model: anthropic(MODEL),

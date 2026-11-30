@@ -1,8 +1,8 @@
 # Cosmic
 
-A ChatGPT/Claude-style chat app built with Next.js, [Trigger.dev AI Chat](https://trigger.dev/docs/ai-chat/overview), Supabase Auth and Claude.
+A ChatGPT/Claude-style chat app built with Next.js, [Trigger.dev AI Chat](https://trigger.dev/docs/ai-chat/overview), Supabase (Auth and Postgres) and Claude.
 
-Each conversation runs as a durable Trigger.dev agent task. History lives server-side, and a chat keeps streaming through page refreshes, network drops and deploys.
+Each conversation runs as a durable Trigger.dev agent task. Conversations are saved to Postgres, so reloading the page or coming back later reopens them, and a chat keeps streaming through page refreshes, network drops and deploys.
 
 ## How it fits together
 
@@ -11,23 +11,30 @@ Browser (useChat + useTriggerChatTransport)
    │  1. server actions: createChat / startChatSession / mintChatAccessToken
    ▼
 Next.js (src/app/actions.ts)  ── checks the Supabase user owns the chat, mints a session-scoped token
+   │                              └─ reads saved messages (as the user, under RLS) to hydrate the page
    │
    │  2. browser streams messages directly to/from Trigger.dev using that token
    ▼
 Trigger.dev chat.agent (src/trigger/chat.ts) ──► Claude via @ai-sdk/anthropic
+   │
+   └─ saves every turn to Supabase Postgres (src/trigger/transcript-storage.ts)
 ```
 
-| Path                         | What it is                                                     |
-| ---------------------------- | -------------------------------------------------------------- |
-| `src/trigger/chat.ts`        | The chat agent: model, system prompt, thinking/effort settings |
-| `src/app/actions.ts`         | Server actions the chat transport calls                        |
-| `src/lib/auth.ts`            | Current Supabase user; `requireUserId` for server actions      |
-| `src/lib/chat-access.ts`     | Chat ownership: chat ids are prefixed with a hash of the owner |
-| `src/app/auth/`              | Sign-in/out server actions and the OAuth/magic-link callback   |
-| `src/proxy.ts`               | Refreshes the Supabase session cookie on every request         |
-| `src/components/chat.tsx`    | Chat UI: message list, composer, stop, new chat                |
-| `src/components/message.tsx` | Renders a message (Markdown, collapsible thinking)             |
-| `trigger.config.ts`          | Trigger.dev project config                                     |
+| Path                                | What it is                                                     |
+| ----------------------------------- | -------------------------------------------------------------- |
+| `src/trigger/chat.ts`               | The chat agent: model, system prompt, thinking/effort settings |
+| `src/app/actions.ts`                | Server actions the chat transport calls                        |
+| `src/lib/auth.ts`                   | Current Supabase user; `requireUserId` for server actions      |
+| `src/lib/chat-access.ts`            | Chat ownership: create a chat, check the user owns it          |
+| `src/lib/chat-store.ts`             | Loads a saved chat's messages for the page                     |
+| `src/lib/transcript-rows.ts`        | Reads `messages` rows as `UIMessage`s (web app and agent)      |
+| `src/trigger/transcript-storage.ts` | Saves the conversation to Postgres from the agent              |
+| `supabase/migrations/`              | Database schema: `chats`, `messages`, RLS                      |
+| `src/app/auth/`                     | Sign-in/out server actions and the OAuth/magic-link callback   |
+| `src/proxy.ts`                      | Refreshes the Supabase session cookie on every request         |
+| `src/components/chat.tsx`           | Chat UI: message list, composer, stop, new chat                |
+| `src/components/message.tsx`        | Renders a message (Markdown, collapsible thinking)             |
+| `trigger.config.ts`                 | Trigger.dev project config                                     |
 
 ## Getting started
 
@@ -45,13 +52,13 @@ Requires Node.js 20.9+ (22 recommended), a [Trigger.dev](https://cloud.trigger.d
    npx trigger.dev@latest login
    ```
 
-3. Copy the env template to `.env.local` and fill in `TRIGGER_SECRET_KEY` (dashboard → API keys, Development environment), `ANTHROPIC_API_KEY`, and the Supabase project URL and publishable key. Both Next.js and the Trigger.dev dev worker read this file:
+3. Copy the env template to `.env.local` and fill in `TRIGGER_SECRET_KEY` (dashboard → API keys, Development environment), `ANTHROPIC_API_KEY`, and the Supabase project URL, publishable key and secret key. Both Next.js and the Trigger.dev dev worker read this file:
 
    ```bash
    cp .env.example .env.local
    ```
 
-4. Set up Supabase Auth (see [Authentication](#authentication) below): add `http://localhost:3000/auth/callback` to the allowed redirect URLs and enable the GitHub provider.
+4. Set up Supabase: create the tables ([Saved chats](#saved-chats)), then configure Auth (see [Authentication](#authentication) below): add `http://localhost:3000/auth/callback` to the allowed redirect URLs and enable the GitHub provider.
 
 5. Run the Trigger.dev worker in one terminal:
 
@@ -81,7 +88,38 @@ In the Supabase dashboard (Authentication):
 
 The default magic-link email uses the PKCE flow, so the link must be opened in the browser that requested it. To make links work in any browser, change the Magic Link template to point at `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email`; the callback route handles both.
 
-Chats aren't stored yet: a chat id is `<hash of user id>-<uuid>`, which is what ownership is checked against. Once chats are saved to a table, check ownership against that table instead.
+## Saved chats
+
+Conversations are stored in two Postgres tables in your Supabase project (schema in [`supabase/migrations`](supabase/migrations)):
+
+- `chats`: `id` (the chat id Trigger.dev uses), `user_id`, `title` (the first user message, trimmed), timestamps, plus runtime bookkeeping the agent needs to resume.
+- `messages`: one row per message, with the AI SDK `UIMessage` `parts` as `jsonb` and a `status` (`complete`, or `interrupted` for a partial answer).
+
+How it works:
+
+- **Creating a chat:** the `createChat` server action inserts the `chats` row for the signed-in user (reusing their latest chat if it's still empty). A chat's session can only start, and a token can only be minted, for a chat the user owns (`requireChatOwner` looks it up). The row is created by the web app, so the agent never has to be told whose chat it is.
+- **Saving:** the agent in `src/trigger/chat.ts` uses a [transcript storage](https://trigger.dev/docs/ai-chat/transcript-storage) that writes to Postgres. The user's message is saved when a turn starts and the answer when it ends, from the Trigger.dev worker, so nothing depends on the browser staying open. If a turn fails or is stopped, the partial answer is saved as `interrupted` and shown with a "Response interrupted" marker. Each save is one transaction (`apply_transcript_changes`).
+- **Reading:** `/` opens your most recent chat and `/c/<chatId>` opens a specific one (404 unless it's yours). The page loads the messages on the server, as you and under RLS, and hands them to `useChat`. Sending a message in a reopened chat continues it with full context: the agent restores the conversation from Postgres if its run has ended.
+- **Access control:** row-level security lets a user read only their own chats and messages, and only create chats for themselves. Users can't write messages at all; only the agent can, with the Supabase secret key (which bypasses RLS) and only through `apply_transcript_changes`, which is not callable by signed-in users. Server actions check ownership again on top of RLS.
+
+### Running migrations
+
+Apply the SQL in `supabase/migrations/` to your Supabase project, in filename order. Either:
+
+- **Supabase CLI** (recommended): `npx supabase link --project-ref <ref>` once, then `npx supabase db push`.
+- **SQL editor:** paste each file into the dashboard's SQL editor and run it.
+
+Migrations are not applied automatically by `npm run dev`, CI or a deploy.
+
+### Environment variables
+
+| Variable                   | Where                                          | Used for                                                    |
+| -------------------------- | ---------------------------------------------- | ----------------------------------------------------------- |
+| `SUPABASE_URL`             | Vercel, and Trigger.dev (`prod`) for the agent | Project URL                                                 |
+| `SUPABASE_PUBLISHABLE_KEY` | Vercel                                         | Web app: auth and reading chats as the user                 |
+| `SUPABASE_SECRET_KEY`      | Trigger.dev (`prod`) only                      | Agent: saving messages. Bypasses RLS, so keep it off Vercel |
+
+Locally, all three live in `.env.local`, which both Next.js and `trigger dev` read. For production, add `SUPABASE_URL` and `SUPABASE_SECRET_KEY` in the Trigger.dev dashboard (project → Environment Variables → `prod`), then run `npm run deploy:trigger`.
 
 ## Scripts
 
@@ -104,9 +142,10 @@ The app is two deployments that talk to each other: the web app on Vercel, and t
 | Piece   | Where                                                   | Needs                                                                                             | How it deploys                              |
 | ------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | Web app | Vercel project `cosmic-ac`                              | `TRIGGER_SECRET_KEY` = the **prod** key (`tr_prod_…`), `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Automatically on push to the default branch |
-| Agent   | Trigger.dev project `proj_ejdmkdskqtwnufgpzhzj`, `prod` | `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`)                                            | `npm run deploy:trigger` (manual)           |
+| Agent   | Trigger.dev project `proj_ejdmkdskqtwnufgpzhzj`, `prod` | `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`), `SUPABASE_URL`, `SUPABASE_SECRET_KEY`     | `npm run deploy:trigger` (manual)           |
 
 - Set each variable in its own dashboard. Vercel only reads new variables on the next deployment, so redeploy after changing them. Trigger.dev variables apply to new runs, so start a **New chat** after changing them.
+- Run new database migrations before deploying code that needs them ([Running migrations](#running-migrations)).
 - Deploy the agent whenever `src/trigger/` changes. Pushing only redeploys the web app.
 - The Vercel project uses Vercel Authentication for all deployments except custom domains, so `cosmic-ac.vercel.app` is only reachable by members of the Vercel team.
 
@@ -117,14 +156,15 @@ Before making it public (custom domain, or protection turned off), note that any
 - **`ApiClientMissingError` in Vercel logs:** `TRIGGER_SECRET_KEY` isn't set for that deployment. Set it and redeploy.
 - **`Missing SUPABASE_URL…`:** the Supabase variables aren't set for that deployment. Set them and redeploy.
 - **Sign-in returns to "That sign-in link is invalid or has expired":** the link was already used, expired, or (PKCE) was opened in a different browser. A redirect to the Site URL instead of `/auth/callback` means the callback URL isn't in Supabase's Redirect URLs.
+- **Replies work but nothing is saved, and the run trace shows `Missing SUPABASE_URL or SUPABASE_SECRET_KEY` (or a `chat … does not exist` / permission error):** the Trigger.dev environment is missing the Supabase variables, or the migration hasn't been applied. Saving is best-effort, so the chat itself keeps working while it fails.
 - **No reply, and the run trace shows `invalid x-api-key`:** the agent's `ANTHROPIC_API_KEY` in Trigger.dev is wrong. A valid key starts with `sk-ant-` (from console.anthropic.com → API keys).
 - Run traces are in the Trigger.dev dashboard, or via `npx trigger.dev@latest runs list --env prod` and the Trigger.dev MCP server's `get_run_details`.
 
 ## Roadmap ideas
 
-- Saved conversations in Supabase, with a chat history sidebar
+- Chat history sidebar, rename and delete (the data is already saved)
 - Per-user daily message cap to bound Anthropic spend
-- Restore chats on reload (`resume` + transcript storage)
+- Reconnect to an answer that's still streaming after a reload (`resume`)
 - Model picker and per-chat settings
 - Tools: web search, file uploads, code execution
 - Head Start for faster first replies ([docs](https://trigger.dev/docs/ai-chat/fast-starts))

@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useChat } from "@ai-sdk/react";
+import type { UIMessage } from "ai";
 import { useTriggerChatTransport } from "@trigger.dev/sdk/chat/react";
 import {
   createChat,
@@ -20,26 +22,52 @@ const SUGGESTIONS = [
   "What are good habits for writing clean TypeScript?",
 ];
 
-/** Top-level chat app: owns the current chat id and the "New chat" action. */
-export function ChatApp({ userEmail }: { userEmail: string | null }) {
-  const [chatId, setChatId] = useState<string | null>(null);
+/**
+ * Top-level chat app: shows one saved chat and owns the "New chat" action.
+ * `chatId` is null only when the user has no chats yet; one is created on
+ * mount and put in the URL so a reload reopens it.
+ */
+export function ChatApp({
+  userEmail,
+  chatId: initialChatId,
+  initialMessages,
+}: {
+  userEmail: string | null;
+  chatId: string | null;
+  initialMessages: UIMessage[];
+}) {
+  const router = useRouter();
+  const [chatId, setChatId] = useState(initialChatId);
   const [error, setError] = useState<string | null>(null);
 
   const newChat = useCallback(async () => {
     setError(null);
     try {
-      setChatId(await createChat());
+      router.push(`/c/${await createChat()}`);
     } catch {
       // Most likely the session expired: refreshing shows the sign-in screen.
       setError("Couldn't start a new chat. Please refresh and try again.");
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
-    // Mint the first chat id once on mount.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void newChat();
-  }, [newChat]);
+    if (initialChatId) return;
+    // First visit: mint the first chat and put it in the URL (without a
+    // navigation) so a reload reopens it.
+    let cancelled = false;
+    createChat()
+      .then((id) => {
+        if (cancelled) return;
+        window.history.replaceState(null, "", `/c/${id}`);
+        setChatId(id);
+      })
+      .catch(() =>
+        setError("Couldn't start a new chat. Please refresh and try again."),
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [initialChatId]);
 
   return (
     <div className="flex h-dvh flex-col">
@@ -69,12 +97,24 @@ export function ChatApp({ userEmail }: { userEmail: string | null }) {
         </div>
       </header>
       {error && <p className="p-4 text-center text-sm text-red-500">{error}</p>}
-      {chatId && <ChatSession key={chatId} chatId={chatId} />}
+      {chatId && (
+        <ChatSession
+          key={chatId}
+          chatId={chatId}
+          initialMessages={initialMessages}
+        />
+      )}
     </div>
   );
 }
 
-function ChatSession({ chatId }: { chatId: string }) {
+function ChatSession({
+  chatId,
+  initialMessages,
+}: {
+  chatId: string;
+  initialMessages: UIMessage[];
+}) {
   const transport = useTriggerChatTransport<typeof cosmicChat>({
     task: CHAT_AGENT_ID,
     accessToken: ({ chatId }) => mintChatAccessToken(chatId),
@@ -83,6 +123,7 @@ function ChatSession({ chatId }: { chatId: string }) {
 
   const { messages, sendMessage, stop, status, error } = useChat({
     id: chatId,
+    messages: initialMessages,
     transport,
   });
   const [input, setInput] = useState("");
