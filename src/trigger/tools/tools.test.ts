@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { callApiEntry, clearApiCache } from "./call-api.ts";
-import { fetchPageContent, MAX_OUTPUT_CHARS } from "./fetch-page.ts";
+import { fetchPageContent, MAX_STORED_CHARS } from "./fetch-page.ts";
 import { ToolError, type LookupFn } from "./safety.ts";
 import { searchWithinQuota } from "./quota.ts";
 import { searchWeb } from "./web-search.ts";
@@ -68,14 +68,14 @@ describe("fetchPage", () => {
     assert.equal(page.source, "direct");
   });
 
-  it("truncates long output to about 10k characters", async () => {
-    const { fn } = fakeFetch(() => html(article(2000)));
+  it("keeps a very long page up to a cap and says it was clipped", async () => {
+    const { fn } = fakeFetch(() => html(article(20000)));
     const page = await fetchPageContent("https://example.com/", {
       fetch: fn,
       lookup: publicDns,
     });
-    assert.equal(page.truncated, true);
-    assert.ok(page.markdown.length <= MAX_OUTPUT_CHARS + 20);
+    assert.equal(page.clipped, true);
+    assert.ok(page.markdown.length <= MAX_STORED_CHARS + 20);
   });
 
   it("refuses the URLs from the issue without making a request", async () => {
@@ -290,7 +290,6 @@ describe("fetchPage", () => {
       "markdown",
       "source",
       "title",
-      "truncated",
       "url",
     ]);
   });

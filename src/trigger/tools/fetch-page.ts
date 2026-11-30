@@ -14,24 +14,15 @@ import {
   truncate,
   type LookupFn,
 } from "./safety.ts";
+import type { PageText } from "./page-view.ts";
 
 export const FETCH_TIMEOUT_MS = 10_000;
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
-export const MAX_OUTPUT_CHARS = 10_000;
+/** Most of a page we keep to read from; longer pages are clipped (and say so). */
+export const MAX_STORED_CHARS = 400_000;
 export const MAX_REDIRECTS = 3;
 /** Below this much extracted text the page is probably rendered by JavaScript. */
 export const MIN_USEFUL_CHARS = 500;
-
-export type FetchPageResult = {
-  url: string;
-  title: string | null;
-  markdown: string;
-  truncated: boolean;
-  /** `jina` when the page needed a hosted reader because it renders with JavaScript. */
-  source: "direct" | "jina";
-  /** Something the model should know, e.g. the page had little text. */
-  note?: string;
-};
 
 export type FetchPageDeps = {
   fetch?: typeof fetch;
@@ -150,7 +141,7 @@ async function readViaJina(
 export async function fetchPageContent(
   rawUrl: string,
   deps: FetchPageDeps = {},
-): Promise<FetchPageResult> {
+): Promise<PageText> {
   const timeoutMs = deps.timeoutMs ?? FETCH_TIMEOUT_MS;
   const signal = AbortSignal.timeout(timeoutMs);
   try {
@@ -181,7 +172,7 @@ export async function fetchPageContent(
         : { title: null, markdown: body.trim() };
     const { title } = extracted;
     let { markdown } = extracted;
-    let source: FetchPageResult["source"] = "direct";
+    let source: PageText["source"] = "direct";
     let note: string | undefined;
 
     // Little text usually means a page that builds itself with JavaScript.
@@ -209,14 +200,14 @@ export async function fetchPageContent(
         "The page had no readable text (it may need JavaScript or a login).",
       );
     }
-    const cut = truncate(markdown, MAX_OUTPUT_CHARS);
+    const stored = truncate(markdown, MAX_STORED_CHARS);
     return {
       url: url.toString(),
       title,
-      markdown: cut.text,
-      truncated: cut.truncated,
+      markdown: stored.text,
       source,
       ...(note ? { note } : {}),
+      ...(stored.truncated ? { clipped: true } : {}),
     };
   } catch (err) {
     if (err instanceof ToolError) throw err;

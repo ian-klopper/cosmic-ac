@@ -89,6 +89,8 @@ The agent has three tools (`src/trigger/tools/`). It reads untrusted web content
 
 `fetchPage` refuses non-http(s) URLs, URLs with credentials, `localhost`/internal names, and any host that resolves to a private, loopback, link-local, CGNAT or metadata address (including IPv4-mapped IPv6). **Known gap:** DNS is checked and then resolved again by `fetch`, so a hostile DNS server could rebind between the two. Pin the checked IP into the connection or switch to an allowlist before opening the agent to an audience you don't trust.
 
+`fetchPage` lets the agent choose how much it reads: the first 6,000 characters by default; `focus` (keywords) to get only the best-matching sections from anywhere on the page; `offset` to continue or jump to a heading from the outline it gets for long pages; `maxChars` (500–40,000) for a bigger window. Extracted pages are cached in memory for 10 minutes, so follow-up reads don't re-download them. The cap is 40,000 characters (about 10k tokens) per read.
+
 A tool failure never throws (a throw would make Trigger.dev retry and re-pay every model call). It is returned as `{ error, message, errorId, scope, at }`, logged to the run trace, and shown in the chat as a warning with **Debug info**. One answer is capped at 8 steps and a token budget (`AGENT_TURN_TOKEN_BUDGET`, default 250,000).
 
 **Time.** The server stamps each user message with `metadata.sentAt` (its own clock; the browser's time zone rides along as `metadata.timeZone`). Before each model call a `<time_context>` block (send time, and time since the previous message) is added to the model's copy of every user message. It is never saved, streamed or shown.

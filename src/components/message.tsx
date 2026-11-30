@@ -39,8 +39,14 @@ function toolLabel(name: string, part: ToolPart) {
   switch (name) {
     case "webSearch":
       return `${done ? "Searched the web for" : "Searching the web for"} “${String(input.query ?? "…")}”`;
-    case "fetchPage":
-      return `${done ? "Read" : "Reading"} ${input.url ? hostOf(input.url) : "page"}`;
+    case "fetchPage": {
+      const what = input.focus
+        ? ` for “${String(input.focus)}”`
+        : Number(input.offset) > 0
+          ? " (continued)"
+          : "";
+      return `${done ? "Read" : "Reading"} ${input.url ? hostOf(input.url) : "page"}${what}`;
+    }
     case "callApi":
       return `${done ? "Got" : "Getting"} ${String(input.api ?? "data")} data${
         asRecord(input.params).location
@@ -50,6 +56,31 @@ function toolLabel(name: string, part: ToolPart) {
     default:
       return `${done ? "Used" : "Using"} ${name}`;
   }
+}
+
+/** What part of the page the agent read, e.g. "Characters 0–5,980 of 48,210". */
+function PageReadSummary({ output }: { output: unknown }) {
+  const o = asRecord(output);
+  const total = Number(o.totalChars);
+  if (!Number.isFinite(total)) return null;
+  const fmt = (n: unknown) => Number(n).toLocaleString("en-US");
+  const range = asRecord(o.range);
+  const focus = asRecord(o.focus);
+  const parts: string[] = [];
+  if (o.title) parts.push(String(o.title));
+  if (focus.query) {
+    parts.push(
+      focus.matched
+        ? `${fmt(focus.sectionsReturned)} matching section${Number(focus.sectionsReturned) === 1 ? "" : "s"} of ${fmt(total)} characters`
+        : `Nothing matched, showed the start of ${fmt(total)} characters`,
+    );
+  } else if (range.end !== undefined) {
+    parts.push(
+      `Characters ${fmt(range.start)}–${fmt(range.end)} of ${fmt(total)}`,
+    );
+  }
+  if (o.cached) parts.push("from cache");
+  return <p className="mt-2 [overflow-wrap:anywhere]">{parts.join(" · ")}</p>;
 }
 
 /** Title for a failed call, e.g. "Couldn't read example.com". */
@@ -115,6 +146,9 @@ function ToolActivity({ name, part }: { name: string; part: ToolPart }) {
         {toolLabel(name, part)}
         {running ? "…" : ""}
       </summary>
+      {name === "fetchPage" && !running && (
+        <PageReadSummary output={part.output} />
+      )}
       {name === "webSearch" && Array.isArray(results) && (
         <ul className="mt-2 list-disc space-y-1 pl-5">
           {results.map((r, i) => {
