@@ -63,8 +63,13 @@ export async function signInWithGitHub() {
   redirect(data.url);
 }
 
+/**
+ * Sign out of this device only. The `local` scope clears the session cookies
+ * before calling Supabase, so a network failure can't leave the user signed in.
+ */
 export async function signOut() {
   const supabase = await createClient();
-  await supabase.auth.signOut();
+  const { error } = await supabase.auth.signOut({ scope: "local" });
+  if (error) console.error("signOut failed to revoke the refresh token", error);
   redirect("/");
 }

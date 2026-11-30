@@ -9,6 +9,8 @@ import { createClient } from "@/lib/supabase/server";
  *   Must be opened in the browser that requested it.
  * - `?token_hash=&type=`: magic links from a template that links here
  *   directly; these work in any browser.
+ * - `?error=`: the provider or Supabase refused (e.g. the user cancelled on
+ *   GitHub's consent screen).
  */
 export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
@@ -17,6 +19,17 @@ export async function GET(request: NextRequest) {
   const type = searchParams.get("type") as EmailOtpType | null;
 
   const home = new URL("/", request.url);
+
+  if (searchParams.has("error")) {
+    console.error(
+      "auth callback error",
+      searchParams.get("error"),
+      searchParams.get("error_description"),
+    );
+    home.searchParams.set("auth_error", "provider");
+    return NextResponse.redirect(home);
+  }
+
   const supabase = await createClient();
 
   let ok = false;

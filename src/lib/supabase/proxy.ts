@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { supabaseEnv } from "./env";
+import { readSupabaseEnv } from "./env";
 
 /**
  * Refresh the Supabase session cookie on every request, so Server Components
@@ -8,7 +8,11 @@ import { supabaseEnv } from "./env";
  */
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
-  const { url, key } = supabaseEnv();
+  // Unconfigured deployment: let the page explain instead of failing every
+  // request here.
+  const env = readSupabaseEnv();
+  if (!env) return response;
+  const { url, key } = env;
 
   const supabase = createServerClient(url, key, {
     cookies: {

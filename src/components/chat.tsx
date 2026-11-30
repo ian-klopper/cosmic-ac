@@ -45,9 +45,9 @@ export function ChatApp({ userEmail }: { userEmail: string | null }) {
     <div className="flex h-dvh flex-col">
       <header className="flex items-center justify-between border-b border-border px-4 py-3">
         <span className="font-semibold tracking-tight">Cosmic</span>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           {userEmail && (
-            <span className="hidden truncate text-sm text-muted sm:inline">
+            <span className="hidden max-w-56 min-w-0 truncate text-sm text-muted sm:block">
               {userEmail}
             </span>
           )}
