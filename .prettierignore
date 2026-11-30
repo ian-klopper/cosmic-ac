@@ -1,0 +1,4 @@
+package-lock.json
+.next
+.trigger
+node_modules

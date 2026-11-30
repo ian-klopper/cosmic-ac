@@ -1,0 +1,20 @@
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+## Project notes
+
+Cosmic is a ChatGPT/Claude-style chat app.
+
+- **Stack:** Next.js 16 (App Router, Cache Components), React 19, Tailwind v4, TypeScript.
+- **Chat engine:** [Trigger.dev AI Chat](https://trigger.dev/docs/ai-chat/overview). Each conversation is a durable `chat.agent` task (`src/trigger/chat.ts`) that calls Claude through the Vercel AI SDK (`@ai-sdk/anthropic`). There is no chat API route: the browser talks to Trigger.dev through `useTriggerChatTransport` (`src/components/chat.tsx`), authorized by the server actions in `src/app/actions.ts`.
+- **Ownership:** `src/lib/chat-access.ts` is a temporary anonymous-visitor check. Replace it with real auth before deploying publicly.
+- **Two processes in dev:** `npm run dev` (Next.js) and `npm run dev:trigger` (Trigger.dev worker).
+- **Checks:** `npm run format:check && npm run lint && npm run typecheck && npm run build` (same as CI).
+- Code under `src/trigger/` is bundled by the Trigger.dev CLI, not Next.js. Use relative imports there, and never import it into client code except as `import type`.
