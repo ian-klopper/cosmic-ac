@@ -18,47 +18,15 @@ import { callApiEntry } from "./call-api.ts";
 import { fetchPageContent } from "./fetch-page.ts";
 import { searchWithinQuota } from "./quota.ts";
 import { postgresQuotaStore } from "./quota-store.ts";
-import { ToolError } from "./safety.ts";
+import { runTool as runToolWith } from "./run-tool.ts";
 import { searchWeb } from "./web-search.ts";
-import type { ToolFailure } from "../../lib/tool-failure.ts";
 
-function errorId() {
-  return Math.random().toString(36).slice(2, 10);
-}
-
-/**
- * Run a tool body; on any failure, log it with context and return it as data.
- * Expected failures (`ToolError`) log a warning, anything else an error.
- */
-async function runTool<T>(
+/** `runTool` wired to the Trigger.dev logger. */
+const runTool = <T>(
   scope: string,
   context: Record<string, unknown>,
   body: () => Promise<T>,
-): Promise<T | ToolFailure> {
-  try {
-    return await body();
-  } catch (err) {
-    const known = err instanceof ToolError;
-    const failure: ToolFailure = {
-      error: known ? err.code : "tool_failed",
-      message: err instanceof Error ? err.message : String(err),
-      scope,
-      errorId: errorId(),
-      at: new Date().toISOString(),
-      ...(known ? err.extra : {}),
-    };
-    // Debug info carries codes, messages and ids only: never keys or headers.
-    (known ? logger.warn : logger.error)(`Tool ${scope} failed`, {
-      ...failure,
-      ...context,
-      ...(known ? {} : { cause: err }),
-    });
-    console.error(
-      `[${scope}] ${failure.errorId} ${failure.error}: ${failure.message}`,
-    );
-    return failure;
-  }
-}
+) => runToolWith(logger, scope, context, body);
 
 export const webSearch = tool({
   description:
