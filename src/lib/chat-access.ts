@@ -22,7 +22,10 @@ export function isChatId(value: string) {
   return chatIdSchema.safeParse(value).success;
 }
 
-/** The signed-in user's most recently active chat, or null if they have none. */
+/**
+ * The signed-in user's most recently active chat that has been used (it has a
+ * title, which the agent sets when it saves the first message), or null.
+ */
 export async function getLatestChat() {
   const userId = await requireUserId();
   const supabase = await createClient();
@@ -30,6 +33,7 @@ export async function getLatestChat() {
     .from("chats")
     .select("id")
     .eq("user_id", userId)
+    .not("title", "is", null)
     .order("updated_at", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -38,24 +42,17 @@ export async function getLatestChat() {
 }
 
 /**
- * Create a chat owned by the signed-in user and return its id. Reuses the
- * user's latest chat when it's still empty, so repeated "New chat" clicks
- * don't pile up blank rows.
+ * Create a chat owned by the signed-in user and return its id.
+ *
+ * Always a new chat, never a reused blank one: a chat whose agent session has
+ * started stays pinned to the agent version it started on, and "blank" can't
+ * tell whether a session exists, so reusing it could hand back a session
+ * running old code. Blank chats aren't listed in the sidebar, so extra rows
+ * are invisible.
  */
 export async function createOwnedChat(): Promise<string> {
   const userId = await requireUserId();
   const supabase = await createClient();
-
-  const latest = await getLatestChat();
-  if (latest) {
-    const { count, error } = await supabase
-      .from("messages")
-      .select("id", { count: "exact", head: true })
-      .eq("chat_id", latest.id);
-    if (error) throw error;
-    if (count === 0) return latest.id;
-  }
-
   const id = randomUUID();
   const { error } = await supabase
     .from("chats")

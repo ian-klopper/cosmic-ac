@@ -10,8 +10,8 @@ import { readSupabaseEnv } from "@/lib/supabase/env";
 /**
  * Reads the session at request time: the chat for signed-in users, else
  * sign-in. With `chatId` it opens that chat (404 unless the user owns it);
- * without, it opens the user's most recent chat, or a new one if they have
- * none.
+ * without, it opens the user's most recent used chat, or a new one if they
+ * have none.
  */
 export async function ChatGate({
   chatId,

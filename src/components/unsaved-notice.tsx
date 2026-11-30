@@ -29,6 +29,7 @@ export function UnsavedNotice({
           .join("\n\n")
       : [
           "The agent did not report an error, but the chat has no saved title after a reply.",
+          "Likely cause: this chat's agent run started before the agent was last deployed and is still on the old version. Click New chat and try again.",
           `chat id: ${chatId ?? "unknown"}`,
           `time: ${new Date().toISOString()}`,
           "Check the run trace in Trigger.dev for this chat id (tag chat:<id>).",
