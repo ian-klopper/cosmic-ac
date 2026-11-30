@@ -7,12 +7,14 @@ import type { UIMessage } from "ai";
 import { useTriggerChatTransport } from "@trigger.dev/sdk/chat/react";
 import {
   createChat,
+  listMyChats,
   mintChatAccessToken,
   startChatSession,
 } from "@/app/actions";
-import { signOut } from "@/app/auth/actions";
+import { ChatSidebar, MenuIcon } from "@/components/chat-sidebar";
 import { Message } from "@/components/message";
 import { CHAT_AGENT_ID } from "@/lib/chat-config";
+import type { ChatSummary } from "@/lib/chat-store";
 import type { cosmicChat } from "@/trigger/chat";
 
 const SUGGESTIONS = [
@@ -23,22 +25,34 @@ const SUGGESTIONS = [
 ];
 
 /**
- * Top-level chat app: shows one saved chat and owns the "New chat" action.
- * `chatId` is null only when the user has no chats yet; one is created on
- * mount and put in the URL so a reload reopens it.
+ * Top-level chat app: the history sidebar (a drawer on phones) next to one
+ * saved chat. `chatId` is null only when the user has no chats yet; one is
+ * created on mount and put in the URL so a reload reopens it.
  */
 export function ChatApp({
   userEmail,
   chatId: initialChatId,
   initialMessages,
+  initialChats,
 }: {
   userEmail: string | null;
   chatId: string | null;
   initialMessages: UIMessage[];
+  initialChats: ChatSummary[];
 }) {
   const router = useRouter();
   const [chatId, setChatId] = useState(initialChatId);
+  const [chats, setChats] = useState(initialChats);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const refreshChats = useCallback(async () => {
+    try {
+      setChats(await listMyChats());
+    } catch {
+      // Keep showing the list we have; the next change retries.
+    }
+  }, []);
 
   const newChat = useCallback(async () => {
     setError(null);
@@ -69,16 +83,64 @@ export function ChatApp({
     };
   }, [initialChatId]);
 
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerOpen]);
+
+  const sidebar = (
+    <ChatSidebar
+      chats={chats}
+      activeChatId={chatId}
+      userEmail={userEmail}
+      onNewChat={newChat}
+      onChanged={refreshChats}
+      onClose={() => setDrawerOpen(false)}
+    />
+  );
+
   return (
-    <div className="flex h-dvh flex-col">
-      <header className="flex items-center justify-between border-b border-border px-4 py-3">
-        <span className="font-semibold tracking-tight">Cosmic</span>
-        <div className="flex min-w-0 items-center gap-2">
-          {userEmail && (
-            <span className="hidden max-w-56 min-w-0 truncate text-sm text-muted sm:block">
-              {userEmail}
-            </span>
-          )}
+    <div className="flex h-dvh">
+      {/* Wide screens: a fixed column. */}
+      <aside className="hidden w-64 shrink-0 border-r border-border bg-surface md:block">
+        {sidebar}
+      </aside>
+
+      {/* Phones: the same sidebar in a drawer. */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-40 md:hidden">
+          <button
+            type="button"
+            aria-label="Close chat history"
+            onClick={() => setDrawerOpen(false)}
+            className="absolute inset-0 bg-black/50"
+          />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Chat history"
+            className="absolute inset-y-0 left-0 w-[min(20rem,85vw)] border-r border-border bg-surface shadow-xl"
+          >
+            {sidebar}
+          </aside>
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center justify-between border-b border-border px-3 py-3 md:hidden">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open chat history"
+            className="rounded-lg p-2 hover:bg-surface"
+          >
+            <MenuIcon />
+          </button>
+          <span className="font-semibold tracking-tight">Cosmic</span>
           <button
             type="button"
             onClick={newChat}
@@ -86,24 +148,19 @@ export function ChatApp({
           >
             New chat
           </button>
-          <form action={signOut}>
-            <button
-              type="submit"
-              className="rounded-lg px-3 py-1.5 text-sm text-muted hover:bg-surface"
-            >
-              Sign out
-            </button>
-          </form>
-        </div>
-      </header>
-      {error && <p className="p-4 text-center text-sm text-red-500">{error}</p>}
-      {chatId && (
-        <ChatSession
-          key={chatId}
-          chatId={chatId}
-          initialMessages={initialMessages}
-        />
-      )}
+        </header>
+        {error && (
+          <p className="p-4 text-center text-sm text-red-500">{error}</p>
+        )}
+        {chatId && (
+          <ChatSession
+            key={chatId}
+            chatId={chatId}
+            initialMessages={initialMessages}
+            onActivity={refreshChats}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -111,9 +168,12 @@ export function ChatApp({
 function ChatSession({
   chatId,
   initialMessages,
+  onActivity,
 }: {
   chatId: string;
   initialMessages: UIMessage[];
+  /** Called when a reply starts and when a turn ends, so the sidebar can catch up. */
+  onActivity: () => void;
 }) {
   const transport = useTriggerChatTransport<typeof cosmicChat>({
     task: CHAT_AGENT_ID,
@@ -133,6 +193,21 @@ function ChatSession({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
   }, [messages]);
+
+  // The agent saves the first message (and so the chat's title) before the
+  // reply starts streaming: refresh the sidebar then, and again when done.
+  const previousStatus = useRef(status);
+  useEffect(() => {
+    const before = previousStatus.current;
+    previousStatus.current = status;
+    if (before === status) return;
+    if (
+      (status === "streaming" && before === "submitted") ||
+      (before !== "ready" && (status === "ready" || status === "error"))
+    ) {
+      onActivity();
+    }
+  }, [status, onActivity]);
 
   function send(text: string) {
     const trimmed = text.trim();

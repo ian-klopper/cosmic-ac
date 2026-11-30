@@ -4,7 +4,7 @@ import { ChatApp } from "@/components/chat";
 import { SignIn } from "@/components/sign-in";
 import { getCurrentUser } from "@/lib/auth";
 import { getLatestChat, isChatId, ownsChat } from "@/lib/chat-access";
-import { loadChatMessages } from "@/lib/chat-store";
+import { listChats, loadChatMessages } from "@/lib/chat-store";
 import { readSupabaseEnv } from "@/lib/supabase/env";
 
 /**
@@ -40,13 +40,17 @@ export async function ChatGate({
   }
 
   const id = requestedId ?? (await getLatestChat())?.id ?? null;
-  const messages = id ? await loadChatMessages(id) : [];
+  const [messages, chats] = await Promise.all([
+    id ? loadChatMessages(id) : [],
+    listChats(),
+  ]);
   return (
     <ChatApp
       key={id ?? "new"}
       userEmail={user.email}
       chatId={id}
       initialMessages={messages}
+      initialChats={chats}
     />
   );
 }

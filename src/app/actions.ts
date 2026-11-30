@@ -3,6 +3,7 @@
 import { auth } from "@trigger.dev/sdk";
 import { chat } from "@trigger.dev/sdk/ai";
 import { createOwnedChat, requireChatOwner } from "@/lib/chat-access";
+import { deleteOwnedChat, listChats, renameOwnedChat } from "@/lib/chat-store";
 import { CHAT_AGENT_ID } from "@/lib/chat-config";
 import type { cosmicChat } from "@/trigger/chat";
 
@@ -15,6 +16,21 @@ const startSession =
 /** Create a new, empty chat owned by the signed-in user. */
 export async function createChat() {
   return createOwnedChat();
+}
+
+/** The signed-in user's saved chats, newest first, for the sidebar. */
+export async function listMyChats() {
+  return listChats();
+}
+
+/** Rename one of the signed-in user's chats. */
+export async function renameChat(chatId: string, title: string) {
+  return renameOwnedChat(chatId, title);
+}
+
+/** Delete one of the signed-in user's chats and its messages. */
+export async function deleteChat(chatId: string) {
+  await deleteOwnedChat(chatId);
 }
 
 /** Called by the transport on the first message to create the durable session. */

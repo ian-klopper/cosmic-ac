@@ -102,9 +102,21 @@ How it works:
 - **Reading:** `/` opens your most recent chat and `/c/<chatId>` opens a specific one (404 unless it's yours). The page loads the messages on the server, as you and under RLS, and hands them to `useChat`. Sending a message in a reopened chat continues it with full context: the agent restores the conversation from Postgres if its run has ended.
 - **Access control:** row-level security lets a user read only their own chats and messages, and only create chats for themselves. Users can't write messages at all; only the agent can, with the Supabase secret key (which bypasses RLS) and only through `apply_transcript_changes`, which is not callable by signed-in users. Server actions check ownership again on top of RLS.
 
+### Chat history sidebar
+
+Signed-in users get a sidebar listing their saved chats, newest first:
+
+- **Open a chat:** click it. The URL becomes `/c/<chatId>`, which can be bookmarked or shared between your own devices.
+- **New chat:** the button at the top of the sidebar. A chat appears in the list once you've sent its first message.
+- **Rename:** hover a chat and click the pencil (always visible on phones), type a new title, press Enter. Escape cancels.
+- **Delete:** click the trash icon, then confirm. This removes the chat and its messages from the database and closes its agent session.
+- **Phones:** below the `md` breakpoint the sidebar becomes a drawer, opened from the menu button in the header. It closes on selection, on Escape and when you tap outside it.
+
+Screenshots: [`docs/screenshots/chat-history/`](docs/screenshots/chat-history).
+
 ### Running migrations
 
-Apply the SQL in `supabase/migrations/` to your Supabase project, in filename order. Either:
+Apply the SQL in `supabase/migrations/` to your Supabase project, in filename order (currently `…_create_chats.sql`, then `…_chat_rename_delete.sql`). Either:
 
 - **Supabase CLI** (recommended): `npx supabase link --project-ref <ref>` once, then `npx supabase db push`.
 - **SQL editor:** paste each file into the dashboard's SQL editor and run it.
@@ -162,7 +174,6 @@ Before making it public (custom domain, or protection turned off), note that any
 
 ## Roadmap ideas
 
-- Chat history sidebar, rename and delete (the data is already saved)
 - Per-user daily message cap to bound Anthropic spend
 - Reconnect to an answer that's still streaming after a reload (`resume`)
 - Model picker and per-chat settings

@@ -8,6 +8,14 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Project rules
+
+- **Everything is tested and judged through the UI.** The owner verifies work by using the app as an end user would, so every PR and every issue must cover the front end and UX, not just the code:
+  - **Issues:** write acceptance criteria as what the user sees and does (screens, buttons, states, phone width), plus any back-end work needed to get there. Include empty, loading and error states.
+  - **PRs:** use `.github/pull_request_template.md`. It must say what changes on screen, give click-by-click steps to try it (on the Vercel preview), and include screenshots at desktop and phone width. A PR with only back-end changes still says how a user can observe them.
+  - **Features need a visible surface.** If a back-end change has no UI yet, add the smallest UI that lets it be tried and measured, or say in the PR why that isn't possible.
+  - Say plainly what was and wasn't verified in a real browser, and with which data (mock vs. live).
+
 ## Project notes
 
 Cosmic is a ChatGPT/Claude-style chat app.

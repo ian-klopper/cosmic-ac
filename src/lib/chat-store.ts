@@ -1,8 +1,18 @@
 import "server-only";
 
-import { markInterrupted, loadMessages } from "@/lib/transcript-rows";
-import { createClient } from "@/lib/supabase/server";
+import { sessions } from "@trigger.dev/sdk";
+import { z } from "zod";
+import { requireUserId } from "@/lib/auth";
 import { requireChatOwner } from "@/lib/chat-access";
+import { createClient } from "@/lib/supabase/server";
+import {
+  loadMessages,
+  markInterrupted,
+  TITLE_MAX_LENGTH,
+} from "@/lib/transcript-rows";
+
+/** A chat as the sidebar lists it. */
+export type ChatSummary = { id: string; title: string };
 
 /**
  * A saved chat's messages, ready for `useChat`. Throws unless the signed-in
@@ -14,4 +24,73 @@ export async function loadChatMessages(chatId: string) {
   const supabase = await createClient();
   const { messages, interruptedIds } = await loadMessages(supabase, chatId);
   return markInterrupted(messages, interruptedIds);
+}
+
+/**
+ * The signed-in user's chats that have a title (so at least one message),
+ * most recently active first. An empty, brand-new chat isn't listed.
+ */
+export async function listChats(): Promise<ChatSummary[]> {
+  const userId = await requireUserId();
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("chats")
+    .select("id, title")
+    .eq("user_id", userId)
+    .not("title", "is", null)
+    .order("updated_at", { ascending: false })
+    .limit(200);
+  if (error) throw error;
+  return (data ?? []).map((c) => ({
+    id: c.id as string,
+    title: c.title as string,
+  }));
+}
+
+const titleSchema = z.string().trim().min(1).max(TITLE_MAX_LENGTH);
+
+/** Rename a chat the signed-in user owns. Returns the saved title. */
+export async function renameOwnedChat(chatId: string, title: string) {
+  const userId = await requireUserId();
+  await requireChatOwner(chatId);
+  const parsed = titleSchema.safeParse(title);
+  if (!parsed.success) {
+    throw new Error(`Title must be 1–${TITLE_MAX_LENGTH} characters`);
+  }
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("chats")
+    .update({ title: parsed.data })
+    .eq("id", chatId)
+    .eq("user_id", userId)
+    .select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("Chat not found");
+  return parsed.data;
+}
+
+/** Delete a chat the signed-in user owns, with its messages. */
+export async function deleteOwnedChat(chatId: string) {
+  const userId = await requireUserId();
+  await requireChatOwner(chatId);
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("chats")
+    .delete()
+    .eq("id", chatId)
+    .eq("user_id", userId)
+    .select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("Chat not found");
+
+  // Stop the chat's agent session from taking more turns. Best effort: the
+  // chat is already gone, and nobody can mint a token for it any more.
+  try {
+    await sessions.close(chatId, { reason: "chat deleted" });
+  } catch (err) {
+    console.warn(
+      "Couldn't close the Trigger.dev session for a deleted chat",
+      err,
+    );
+  }
 }
