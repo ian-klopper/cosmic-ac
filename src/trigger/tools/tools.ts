@@ -13,9 +13,15 @@
 import { logger } from "@trigger.dev/sdk";
 import { tool } from "ai";
 import { z } from "zod";
+import {
+  PLAN_MAX_CHARS,
+  PROPOSE_PLAN_EDIT_TOOL,
+  type PlanClientData,
+} from "../../lib/plan.ts";
 import { API_NAMES, APIS } from "./apis.ts";
 import { callApiEntry } from "./call-api.ts";
 import { getPage } from "./page-cache.ts";
+import { checkPlanEdit } from "./plan-edit.ts";
 import { DEFAULT_CHARS, MAX_CHARS, MIN_CHARS, viewPage } from "./page-view.ts";
 import { searchWithinQuota } from "./quota.ts";
 import { postgresQuotaStore } from "./quota-store.ts";
@@ -108,4 +114,41 @@ export const callApi = tool({
     runTool("tool.callApi", { api, params }, () => callApiEntry(api, params)),
 });
 
-export const chatTools = { webSearch, fetchPage, callApi };
+/**
+ * `proposePlanEdit`: suggest a revision of the user's plan (Planning Mode).
+ * It changes nothing: the chat shows the difference and the user accepts or
+ * rejects each change. It reads the plan from the turn's client data, so a
+ * fresh tool is built for each turn (see `run` in chat.ts).
+ */
+export function createProposePlanEdit(getState: () => PlanClientData) {
+  return tool({
+    description: `Suggest a revision of the user's plan. Only available in Planning Mode, and only once the user has drafted something: never write a plan for an empty canvas. Send the WHOLE revised plan as Markdown in revisedPlan, in the user's own structure and wording with your improvements merged in (missing steps, risks, open questions, alternatives, sequencing, checklists, researched facts with source links), and a one-sentence summary. Make focused changes the user can judge one by one, not a rewrite. This changes nothing by itself: the user accepts or rejects each change. Don't paste the plan into chat afterwards.`,
+    inputSchema: z.object({
+      summary: z
+        .string()
+        .min(2)
+        .max(400)
+        .describe("One sentence on what you changed and why."),
+      revisedPlan: z
+        .string()
+        .min(1)
+        .max(PLAN_MAX_CHARS)
+        .describe("The complete revised plan, as Markdown."),
+    }),
+    execute: (input) =>
+      runTool(
+        `tool.${PROPOSE_PLAN_EDIT_TOOL}`,
+        { revisedChars: input.revisedPlan.length },
+        async () => checkPlanEdit(getState(), input),
+      ),
+  });
+}
+
+export const chatTools = {
+  webSearch,
+  fetchPage,
+  callApi,
+  // Declared so the runtime can rebuild earlier turns from saved history; each
+  // turn replaces it with one that can see that turn's plan.
+  [PROPOSE_PLAN_EDIT_TOOL]: createProposePlanEdit(() => undefined),
+};

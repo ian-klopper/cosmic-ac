@@ -4,6 +4,7 @@ import { auth } from "@trigger.dev/sdk";
 import { chat } from "@trigger.dev/sdk/ai";
 import { createOwnedChat, requireChatOwner } from "@/lib/chat-access";
 import { CHAT_AGENT_ID } from "@/lib/chat-config";
+import { loadChatPlan, saveChatPlan, type SavedPlan } from "@/lib/chat-plan";
 import { deleteOwnedChat, listChats, renameOwnedChat } from "@/lib/chat-store";
 import { guarded, logged } from "@/lib/guarded";
 import { getWebSearchUsage } from "@/lib/tool-usage";
@@ -42,6 +43,16 @@ export async function renameChat(chatId: string, title: string) {
 /** Delete one of the signed-in user's chats and its messages. */
 export async function deleteChat(chatId: string) {
   return guarded("server.deleteChat", () => deleteOwnedChat(chatId));
+}
+
+/** Load a chat's plan (the canvas's "try again" after a failed load). */
+export async function loadPlan(chatId: string) {
+  return guarded("server.loadPlan", () => loadChatPlan(chatId));
+}
+
+/** Autosave a chat's plan (Planning Mode). */
+export async function savePlan(chatId: string, plan: SavedPlan) {
+  return guarded("server.savePlan", () => saveChatPlan(chatId, plan));
 }
 
 /** Called by the transport on the first message to create the durable session. */
