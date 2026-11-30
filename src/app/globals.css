@@ -105,3 +105,40 @@ body {
   border: 1px solid var(--border);
   padding: 0.4em 0.75em;
 }
+
+/* The plan canvas (Planning Mode). The editor element also carries
+   .prose-chat, so headings, lists and code look like they do in the chat. */
+.plan-editor .ProseMirror {
+  min-height: 100%;
+  padding: 1rem;
+  outline: none;
+}
+.plan-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  white-space: pre-wrap;
+}
+.plan-editor ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+}
+.plan-editor li[data-type="taskItem"] {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+.plan-editor li[data-type="taskItem"] > label {
+  margin-top: 0.45em;
+  user-select: none;
+}
+.plan-editor li[data-type="taskItem"] > div {
+  flex: 1;
+  min-width: 0;
+}
+.plan-editor li[data-type="taskItem"][data-checked="true"] > div {
+  color: var(--muted);
+  text-decoration: line-through;
+}

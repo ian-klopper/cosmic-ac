@@ -4,6 +4,8 @@ import { ChatApp } from "@/components/chat";
 import { SignIn } from "@/components/sign-in";
 import { getCurrentUser } from "@/lib/auth";
 import { getLatestChat, isChatId, ownsChat } from "@/lib/chat-access";
+import { loadChatPlan } from "@/lib/chat-plan";
+import { guarded } from "@/lib/guarded";
 import { listChats, loadChatMessages } from "@/lib/chat-store";
 import { readSupabaseEnv } from "@/lib/supabase/env";
 
@@ -40,9 +42,12 @@ export async function ChatGate({
   }
 
   const id = requestedId ?? (await getLatestChat())?.id ?? null;
-  const [messages, chats] = await Promise.all([
+  // The plan loads on its own: if it can't (say the plan migration hasn't been
+  // applied), the chat still opens and the plan canvas shows the error.
+  const [messages, chats, plan] = await Promise.all([
     id ? loadChatMessages(id) : [],
     listChats(),
+    id ? guarded("server.loadPlan", () => loadChatPlan(id)) : null,
   ]);
   return (
     <ChatApp
@@ -50,6 +55,7 @@ export async function ChatGate({
       userEmail={user.email}
       chatId={id}
       initialMessages={messages}
+      initialPlan={plan}
       initialChats={chats}
     />
   );

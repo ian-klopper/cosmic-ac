@@ -37,6 +37,8 @@ Trigger.dev chat.agent (src/trigger/chat.ts) ──► Claude via @ai-sdk/anthro
 | `src/trigger/tools/`                | Agent tools: `webSearch`, `fetchPage`, `callApi`, SSRF guard   |
 | `src/trigger/guards.ts`             | Step cap and token budget that stop a runaway tool loop        |
 | `src/lib/time-context.ts`           | Server-side message timestamps and the hidden time context     |
+| `src/components/plan-pane.tsx`      | Planning Mode: the plan canvas, autosave, suggestion review    |
+| `src/lib/plan.ts`                   | Planning Mode: plan context the agent reads each turn          |
 | `trigger.config.ts`                 | Trigger.dev project config                                     |
 
 ## Getting started
@@ -210,3 +212,13 @@ Failures are shown in the app with an expandable **Debug info** block (error id,
 - Model picker and per-chat settings
 - Tools: web search, file uploads, code execution
 - Head Start for faster first replies ([docs](https://trigger.dev/docs/ai-chat/fast-starts))
+
+## Planning Mode
+
+Press **Shift + Tab** (or click **Plan** above the chat) to open a plan canvas next to the chat. You write the plan first; Cosmic improves it afterwards.
+
+- **Canvas:** a rich-text editor (Tiptap) that reads and writes Markdown: headings, bold/italic, bullet/numbered lists, checklists, inline code and code blocks, with Markdown shortcuts (`#`, `-`, `1.`, `[ ]`) and keyboard shortcuts (hover a toolbar button). It autosaves to `chats.plan` (migration `..._chat_plan.sql`, applied by hand) and can be copied or downloaded as `plan.md`.
+- **The agent never writes the plan.** The browser sends the plan's current text with each message as per-turn client data; `src/trigger/chat.ts` adds it to the model's copy of the newest message as a hidden `<plan_context>` block (`src/lib/plan.ts`), never to the saved chat. With an empty canvas the agent asks you to draft first.
+- **Suggestions, not edits.** The agent calls `proposePlanEdit` with a revised plan; the canvas shows each change (`src/lib/plan-diff.ts`) and you accept or reject it one at a time. Accepting is a normal editor edit, so Ctrl/Cmd+Z undoes it.
+- **Shift + Tab and focus:** it toggles the mode from the message box, the plan editor, or when nothing is focused. It does not fire on buttons, links or other fields, inside dialogs, or in the editor when it is outdenting a list item, so reverse tabbing still works everywhere else.
+- Leaving the mode keeps the plan; the **Plan** button shows a dot when there is a saved one. On narrow screens the canvas is a **Chat | Plan** tab.

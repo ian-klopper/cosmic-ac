@@ -2,6 +2,8 @@ import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ErrorNotice } from "@/components/error-notice";
+import { PROPOSE_PLAN_EDIT_TOOL } from "@/lib/plan";
+import { proposalFromPart } from "@/lib/plan-proposal";
 import { isToolFailure, type ToolFailure } from "@/lib/tool-failure";
 import { INTERRUPTED_PART_TYPE } from "@/lib/transcript-rows";
 
@@ -53,6 +55,10 @@ function toolLabel(name: string, part: ToolPart) {
           ? ` for ${String(asRecord(input.params).location)}`
           : ""
       }`;
+    case PROPOSE_PLAN_EDIT_TOOL:
+      return done
+        ? "Suggested changes to your plan"
+        : "Drafting suggestions for your plan";
     default:
       return `${done ? "Used" : "Using"} ${name}`;
   }
@@ -93,6 +99,8 @@ function failureTitle(name: string, part: ToolPart) {
       return `Couldn't read ${input.url ? hostOf(input.url) : "the page"}`;
     case "callApi":
       return `Couldn't get ${String(input.api ?? "the")} data`;
+    case PROPOSE_PLAN_EDIT_TOOL:
+      return "Couldn't suggest changes to your plan";
     default:
       return `${name} failed`;
   }
@@ -173,12 +181,72 @@ function ToolActivity({ name, part }: { name: string; part: ToolPart }) {
   );
 }
 
+/** What the chat needs to say about the plan suggestions it shows. */
+export type PlanReview = {
+  /** The suggestion that is open for review (the newest one). */
+  latestId: string | null;
+  /** Suggestions the user has finished with. */
+  resolvedIds: readonly string[];
+  /** Planning Mode is on, so the canvas can show suggestions. */
+  planMode: boolean;
+  /** Turn on Planning Mode / bring the canvas into view. */
+  onReview: () => void;
+};
+
+/**
+ * The agent's plan suggestion, as it appears in the chat: a short card, never
+ * the plan itself. The changes are reviewed on the canvas.
+ */
+function PlanSuggestionCard({
+  part,
+  review,
+}: {
+  part: unknown;
+  review?: PlanReview;
+}) {
+  const proposal = proposalFromPart(part);
+  if (!proposal) return null;
+  const done = review?.resolvedIds.includes(proposal.id);
+  const stale = !done && review && review.latestId !== proposal.id;
+  const count = `${proposal.changes} ${proposal.changes === 1 ? "change" : "changes"}`;
+  return (
+    <div
+      data-testid="plan-suggestion-card"
+      className="rounded-xl border border-border bg-surface px-4 py-3 text-sm"
+    >
+      <p className="font-medium">Suggested changes to your plan ({count})</p>
+      {proposal.summary && (
+        <p className="mt-0.5 [overflow-wrap:anywhere] text-muted">
+          {proposal.summary}
+        </p>
+      )}
+      <p className="mt-2 text-xs text-muted">
+        {done ? (
+          "You've reviewed these."
+        ) : stale ? (
+          "Replaced by a newer suggestion."
+        ) : (
+          <button
+            type="button"
+            onClick={review?.onReview}
+            className="rounded-md bg-foreground px-3 py-1 text-xs font-medium text-background"
+          >
+            {review?.planMode ? "Review on the canvas" : "Open Planning Mode"}
+          </button>
+        )}
+      </p>
+    </div>
+  );
+}
+
 export function Message({
   message,
   isStreaming,
+  planReview,
 }: {
   message: UIMessage;
   isStreaming: boolean;
+  planReview?: PlanReview;
 }) {
   if (message.role === "user") {
     const text = message.parts
@@ -217,13 +285,18 @@ export function Message({
           return <Markdown key={i}>{part.text}</Markdown>;
         }
         if (isToolUIPart(part)) {
-          return (
-            <ToolActivity
-              key={i}
-              name={getToolName(part)}
-              part={part as unknown as ToolPart}
-            />
-          );
+          const name = getToolName(part);
+          const toolPart = part as unknown as ToolPart;
+          if (
+            name === PROPOSE_PLAN_EDIT_TOOL &&
+            toolPart.state === "output-available" &&
+            !isToolFailure(toolPart.output)
+          ) {
+            return (
+              <PlanSuggestionCard key={i} part={toolPart} review={planReview} />
+            );
+          }
+          return <ToolActivity key={i} name={name} part={toolPart} />;
         }
         if (part.type === INTERRUPTED_PART_TYPE) {
           return (
