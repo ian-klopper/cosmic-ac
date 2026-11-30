@@ -42,14 +42,10 @@ Requires Node.js 20.9+ (22 recommended), a [Trigger.dev](https://cloud.trigger.d
    npx trigger.dev@latest login
    ```
 
-3. Copy the env template and fill in `TRIGGER_SECRET_KEY` (dashboard → API keys, Development environment), and `ANTHROPIC_API_KEY`. Next.js reads `.env.local` and the Trigger.dev dev worker reads `.env`, so create both:
+3. Copy the env template to `.env.local` and fill in `TRIGGER_SECRET_KEY` (dashboard → API keys, Development environment) and `ANTHROPIC_API_KEY`. Both Next.js and the Trigger.dev dev worker read this file:
 
    ```bash
    cp .env.example .env.local
-   ```
-
-   ```bash
-   cp .env.example .env
    ```
 
 4. Run the Trigger.dev worker in one terminal:
