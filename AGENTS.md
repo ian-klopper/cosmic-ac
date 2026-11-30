@@ -14,7 +14,8 @@ Cosmic is a ChatGPT/Claude-style chat app.
 
 - **Stack:** Next.js 16 (App Router, Cache Components), React 19, Tailwind v4, TypeScript.
 - **Chat engine:** [Trigger.dev AI Chat](https://trigger.dev/docs/ai-chat/overview). Each conversation is a durable `chat.agent` task (`src/trigger/chat.ts`) that calls Claude through the Vercel AI SDK (`@ai-sdk/anthropic`). There is no chat API route: the browser talks to Trigger.dev through `useTriggerChatTransport` (`src/components/chat.tsx`), authorized by the server actions in `src/app/actions.ts`.
-- **Ownership:** `src/lib/chat-access.ts` is a temporary anonymous-visitor check. Replace it with real auth before deploying publicly.
+- **Auth:** Supabase Auth (GitHub OAuth + email magic link), server-side only via `@supabase/ssr`. `src/proxy.ts` refreshes the session cookie; `src/lib/auth.ts` (`getCurrentUser`, `requireUserId`) is the only place that reads identity. Every server action must re-check the session itself.
+- **Ownership:** `src/lib/chat-access.ts` prefixes chat ids with a hash of the owner's user id. Switch it to a chats table once chats are persisted.
 - **Two processes in dev:** `npm run dev` (Next.js) and `npm run dev:trigger` (Trigger.dev worker).
 - **Checks:** `npm run format:check && npm run lint && npm run typecheck && npm run build` (same as CI).
 - Code under `src/trigger/` is bundled by the Trigger.dev CLI, not Next.js. Use relative imports there, and never import it into client code except as `import type`.

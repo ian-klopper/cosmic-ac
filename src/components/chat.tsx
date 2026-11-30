@@ -8,6 +8,7 @@ import {
   mintChatAccessToken,
   startChatSession,
 } from "@/app/actions";
+import { signOut } from "@/app/auth/actions";
 import { Message } from "@/components/message";
 import { CHAT_AGENT_ID } from "@/lib/chat-config";
 import type { cosmicChat } from "@/trigger/chat";
@@ -20,7 +21,7 @@ const SUGGESTIONS = [
 ];
 
 /** Top-level chat app: owns the current chat id and the "New chat" action. */
-export function ChatApp() {
+export function ChatApp({ userEmail }: { userEmail: string | null }) {
   const [chatId, setChatId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,12 +30,13 @@ export function ChatApp() {
     try {
       setChatId(await createChat());
     } catch {
+      // Most likely the session expired: refreshing shows the sign-in screen.
       setError("Couldn't start a new chat. Please refresh and try again.");
     }
   }, []);
 
   useEffect(() => {
-    // Mint the first chat id once on mount (it sets the visitor cookie).
+    // Mint the first chat id once on mount.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void newChat();
   }, [newChat]);
@@ -43,13 +45,28 @@ export function ChatApp() {
     <div className="flex h-dvh flex-col">
       <header className="flex items-center justify-between border-b border-border px-4 py-3">
         <span className="font-semibold tracking-tight">Cosmic</span>
-        <button
-          type="button"
-          onClick={newChat}
-          className="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-surface"
-        >
-          New chat
-        </button>
+        <div className="flex min-w-0 items-center gap-2">
+          {userEmail && (
+            <span className="hidden max-w-56 min-w-0 truncate text-sm text-muted sm:block">
+              {userEmail}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={newChat}
+            className="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-surface"
+          >
+            New chat
+          </button>
+          <form action={signOut}>
+            <button
+              type="submit"
+              className="rounded-lg px-3 py-1.5 text-sm text-muted hover:bg-surface"
+            >
+              Sign out
+            </button>
+          </form>
+        </div>
       </header>
       {error && <p className="p-4 text-center text-sm text-red-500">{error}</p>}
       {chatId && <ChatSession key={chatId} chatId={chatId} />}
