@@ -17,6 +17,8 @@
     "@ai-sdk/anthropic": "^4.0.112",
     "@ai-sdk/otel": "^1.0.185",
     "@ai-sdk/react": "^4.0.190",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
     "@trigger.dev/sdk": "^4.8.10",
     "ai": "^7.0.185",
     "next": "16.4.6",

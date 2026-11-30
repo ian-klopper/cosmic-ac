@@ -9,7 +9,10 @@ import type { cosmicChat } from "@/trigger/chat";
 const startSession =
   chat.createStartSessionAction<typeof cosmicChat>(CHAT_AGENT_ID);
 
-/** Create a new, empty chat owned by the current visitor. */
+// Every action re-checks the session itself: a signed-out call throws
+// UnauthorizedError, and a call for someone else's chat throws too.
+
+/** Create a new, empty chat owned by the signed-in user. */
 export async function createChat() {
   return createOwnedChatId();
 }
