@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # The repo's default (and Vercel production) branch, plus main in case
+    # the default branch is renamed later.
+    branches: [main, claude/youthful-cerf-cy2qfb]
   pull_request:
 
 jobs:
