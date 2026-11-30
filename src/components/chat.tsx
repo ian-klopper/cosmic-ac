@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useChat } from "@ai-sdk/react";
 import type { UIMessage } from "ai";
@@ -12,11 +12,14 @@ import {
   startChatSession,
 } from "@/app/actions";
 import { ChatSidebar, MenuIcon } from "@/components/chat-sidebar";
+import { ErrorNotice } from "@/components/error-notice";
 import { Message } from "@/components/message";
 import { UnsavedNotice } from "@/components/unsaved-notice";
-import { CHAT_AGENT_ID } from "@/lib/chat-config";
+import { AGENT_PROBLEM_PART, CHAT_AGENT_ID } from "@/lib/chat-config";
+import { callAction, toAppError, type AppError } from "@/lib/errors";
 import type { ChatSummary } from "@/lib/chat-store";
 import type { cosmicChat } from "@/trigger/chat";
+import type { AgentProblem } from "@/trigger/problems";
 
 const SUGGESTIONS = [
   "Explain how transformers work in simple terms",
@@ -46,41 +49,60 @@ export function ChatApp({
   const [chats, setChats] = useState(initialChats);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [unsaved, setUnsaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [agentProblems, setAgentProblems] = useState<AgentProblem[]>([]);
+  const [listError, setListError] = useState<AppError | null>(null);
+  const [notice, setNotice] = useState<{
+    title: string;
+    error: AppError;
+    tone?: "error" | "warning";
+  } | null>(null);
 
+  // Reload the sidebar list. A failure is shown in the sidebar (with a retry),
+  // never swallowed. Returns the list, or null if it couldn't be loaded.
   const refreshChats = useCallback(async () => {
-    try {
-      setChats(await listMyChats());
-    } catch {
-      // Keep showing the list we have; the next change retries.
+    const result = await callAction("client.listChats", listMyChats);
+    if (!result.ok) {
+      setListError(result.error);
+      return null;
     }
+    setListError(null);
+    setChats(result.data);
+    return result.data;
   }, []);
 
   // A reply started or a turn ended: reload the list. After a turn, a chat that
   // still has no title wasn't saved by the agent, so say so.
   const handleActivity = useCallback(
     async (phase: "started" | "finished") => {
-      try {
-        const list = await listMyChats();
-        setChats(list);
-        const saved = chatId !== null && list.some((c) => c.id === chatId);
-        if (saved) setUnsaved(false);
-        else if (phase === "finished") setUnsaved(true);
-      } catch {
-        // Keep showing what we have; the next change retries.
-      }
+      const list = await refreshChats();
+      if (!list) return;
+      const saved = chatId !== null && list.some((c) => c.id === chatId);
+      if (saved) setUnsaved(false);
+      else if (phase === "finished") setUnsaved(true);
     },
-    [chatId],
+    [chatId, refreshChats],
   );
 
+  const handleAgentProblem = useCallback((problem: AgentProblem) => {
+    console.error(
+      `[agent] ${problem.errorId} ${problem.stage}: ${problem.message}`,
+      problem,
+    );
+    setAgentProblems((prev) =>
+      prev.some((p) => p.errorId === problem.errorId)
+        ? prev
+        : [...prev, problem],
+    );
+  }, []);
+
   const newChat = useCallback(async () => {
-    setError(null);
-    try {
-      router.push(`/c/${await createChat()}`);
-    } catch {
-      // Most likely the session expired: refreshing shows the sign-in screen.
-      setError("Couldn't start a new chat. Please refresh and try again.");
+    setNotice(null);
+    const result = await callAction("client.createChat", createChat);
+    if (!result.ok) {
+      setNotice({ title: "Couldn't start a new chat", error: result.error });
+      return;
     }
+    router.push(`/c/${result.data}`);
   }, [router]);
 
   useEffect(() => {
@@ -88,15 +110,15 @@ export function ChatApp({
     // First visit: mint the first chat and put it in the URL (without a
     // navigation) so a reload reopens it.
     let cancelled = false;
-    createChat()
-      .then((id) => {
-        if (cancelled) return;
-        window.history.replaceState(null, "", `/c/${id}`);
-        setChatId(id);
-      })
-      .catch(() =>
-        setError("Couldn't start a new chat. Please refresh and try again."),
-      );
+    void callAction("client.createChat", createChat).then((result) => {
+      if (cancelled) return;
+      if (!result.ok) {
+        setNotice({ title: "Couldn't start a chat", error: result.error });
+        return;
+      }
+      window.history.replaceState(null, "", `/c/${result.data}`);
+      setChatId(result.data);
+    });
     return () => {
       cancelled = true;
     };
@@ -116,8 +138,11 @@ export function ChatApp({
       chats={chats}
       activeChatId={chatId}
       userEmail={userEmail}
+      listError={listError}
+      onRetryList={() => void refreshChats()}
       onNewChat={newChat}
-      onChanged={refreshChats}
+      onChanged={() => void refreshChats()}
+      onNotice={setNotice}
       onClose={() => setDrawerOpen(false)}
     />
   );
@@ -168,16 +193,25 @@ export function ChatApp({
             New chat
           </button>
         </header>
-        {error && (
-          <p className="p-4 text-center text-sm text-red-500">{error}</p>
+        {notice && (
+          <ErrorNotice
+            className="mx-4 mt-3"
+            title={notice.title}
+            error={notice.error}
+            tone={notice.tone}
+            onDismiss={() => setNotice(null)}
+          />
         )}
-        {unsaved && <UnsavedNotice />}
+        {(unsaved || agentProblems.length > 0) && (
+          <UnsavedNotice chatId={chatId} problems={agentProblems} />
+        )}
         {chatId && (
           <ChatSession
             key={chatId}
             chatId={chatId}
             initialMessages={initialMessages}
             onActivity={handleActivity}
+            onAgentProblem={handleAgentProblem}
           />
         )}
       </div>
@@ -189,11 +223,14 @@ function ChatSession({
   chatId,
   initialMessages,
   onActivity,
+  onAgentProblem,
 }: {
   chatId: string;
   initialMessages: UIMessage[];
   /** Called when a reply starts and when a turn ends, so the sidebar can catch up. */
   onActivity: (phase: "started" | "finished") => void;
+  /** Called when the agent reports that it couldn't save or load this chat. */
+  onAgentProblem: (problem: AgentProblem) => void;
 }) {
   const transport = useTriggerChatTransport<typeof cosmicChat>({
     task: CHAT_AGENT_ID,
@@ -205,7 +242,25 @@ function ChatSession({
     id: chatId,
     messages: initialMessages,
     transport,
+    // The agent reports save/load failures as a transient data part.
+    onData: (part) => {
+      if (part.type === AGENT_PROBLEM_PART) {
+        onAgentProblem(part.data as AgentProblem);
+      }
+    },
   });
+  const chatError = useMemo(
+    () => (error ? toAppError("client.chat", error) : null),
+    [error],
+  );
+  useEffect(() => {
+    if (chatError && error) {
+      console.error(
+        `[client.chat] ${chatError.errorId} ${chatError.message}`,
+        error,
+      );
+    }
+  }, [chatError, error]);
   const [input, setInput] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
   const busy = status === "submitted" || status === "streaming";
@@ -274,12 +329,12 @@ function ChatSession({
           {status === "submitted" && (
             <p className="animate-pulse text-sm text-muted">…</p>
           )}
-          {error && (
-            <p role="alert" className="text-sm text-red-500">
-              {process.env.NODE_ENV === "development"
-                ? `Something went wrong: ${error.message}`
-                : "Couldn't get a response. Please try again."}
-            </p>
+          {chatError && (
+            <ErrorNotice
+              title="Couldn't get a response"
+              error={chatError}
+              extra={{ "chat id": chatId, status }}
+            />
           )}
           <div ref={bottomRef} />
         </div>

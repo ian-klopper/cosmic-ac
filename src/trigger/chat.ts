@@ -1,7 +1,8 @@
 import { chat } from "@trigger.dev/sdk/ai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { stepCountIs } from "ai";
-import { CHAT_AGENT_ID } from "../lib/chat-config";
+import { AGENT_PROBLEM_PART, CHAT_AGENT_ID } from "../lib/chat-config";
+import { takeProblems } from "./problems";
 import { supabaseTranscriptStorage } from "./transcript-storage";
 
 const MODEL = process.env.ANTHROPIC_MODEL ?? "claude-opus-5-5";
@@ -18,6 +19,18 @@ Answer clearly and directly. Use Markdown for structure when it helps (lists, ta
 export const cosmicChat = chat.agent({
   id: CHAT_AGENT_ID,
   storage: supabaseTranscriptStorage,
+  // Saving and loading can't reach the browser themselves, and the runtime only
+  // logs their failures. Tell the user here, while the stream is still open:
+  // a transient part the UI shows as debug info (it isn't stored in the chat).
+  onBeforeTurnComplete: async ({ chatId, writer }) => {
+    for (const problem of takeProblems(chatId)) {
+      writer.write({
+        type: AGENT_PROBLEM_PART,
+        data: problem,
+        transient: true,
+      });
+    }
+  },
   run: async ({ messages, signal, streamText }) => {
     return streamText({
       model: anthropic(MODEL),

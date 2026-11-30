@@ -165,6 +165,8 @@ Before making it public (custom domain, or protection turned off), note that any
 
 ### Troubleshooting
 
+Failures are shown in the app with an expandable **Debug info** block (error id, where it failed, the real message and code, time, relevant ids). The same error id is in the logs: search the Vercel runtime logs, the browser console, or the Trigger.dev run trace for it. An agent failure to save or load a chat is sent to the chat and shown as "This conversation isn't being saved".
+
 - **`ApiClientMissingError` in Vercel logs:** `TRIGGER_SECRET_KEY` isn't set for that deployment. Set it and redeploy.
 - **`Missing SUPABASE_URL…`:** the Supabase variables aren't set for that deployment. Set them and redeploy.
 - **Sign-in returns to "That sign-in link is invalid or has expired":** the link was already used, expired, or (PKCE) was opened in a different browser. A redirect to the Site URL instead of `/auth/callback` means the callback URL isn't in Supabase's Redirect URLs.

@@ -3,50 +3,59 @@
 import { auth } from "@trigger.dev/sdk";
 import { chat } from "@trigger.dev/sdk/ai";
 import { createOwnedChat, requireChatOwner } from "@/lib/chat-access";
-import { deleteOwnedChat, listChats, renameOwnedChat } from "@/lib/chat-store";
 import { CHAT_AGENT_ID } from "@/lib/chat-config";
+import { deleteOwnedChat, listChats, renameOwnedChat } from "@/lib/chat-store";
+import { guarded, logged } from "@/lib/guarded";
 import type { cosmicChat } from "@/trigger/chat";
 
 const startSession =
   chat.createStartSessionAction<typeof cosmicChat>(CHAT_AGENT_ID);
 
-// Every action re-checks the session itself: a signed-out call throws
-// UnauthorizedError, and a call for someone else's chat throws too.
+// Every action re-checks the session itself: a signed-out call fails with
+// UnauthorizedError, and a call for someone else's chat fails too.
+//
+// The actions the UI calls return an `ActionResult` (see `guarded`) so a
+// failure reaches the user with debug info instead of a redacted error. The two
+// the Trigger.dev transport calls must throw, so they use `logged`.
 
 /** Create a new, empty chat owned by the signed-in user. */
 export async function createChat() {
-  return createOwnedChat();
+  return guarded("server.createChat", () => createOwnedChat());
 }
 
 /** The signed-in user's saved chats, newest first, for the sidebar. */
 export async function listMyChats() {
-  return listChats();
+  return guarded("server.listChats", () => listChats());
 }
 
 /** Rename one of the signed-in user's chats. */
 export async function renameChat(chatId: string, title: string) {
-  return renameOwnedChat(chatId, title);
+  return guarded("server.renameChat", () => renameOwnedChat(chatId, title));
 }
 
 /** Delete one of the signed-in user's chats and its messages. */
 export async function deleteChat(chatId: string) {
-  await deleteOwnedChat(chatId);
+  return guarded("server.deleteChat", () => deleteOwnedChat(chatId));
 }
 
 /** Called by the transport on the first message to create the durable session. */
 export async function startChatSession({ chatId }: { chatId: string }) {
-  await requireChatOwner(chatId);
-  return startSession({ chatId });
+  return logged("server.startChatSession", async () => {
+    await requireChatOwner(chatId);
+    return startSession({ chatId });
+  });
 }
 
 /** Called by the transport on 401/403 to refresh the session-scoped token. */
 export async function mintChatAccessToken(chatId: string) {
-  await requireChatOwner(chatId);
-  return auth.createPublicToken({
-    scopes: {
-      read: { sessions: chatId },
-      write: { sessions: chatId },
-    },
-    expirationTime: "1h",
+  return logged("server.mintChatAccessToken", async () => {
+    await requireChatOwner(chatId);
+    return auth.createPublicToken({
+      scopes: {
+        read: { sessions: chatId },
+        write: { sessions: chatId },
+      },
+      expirationTime: "1h",
+    });
   });
 }

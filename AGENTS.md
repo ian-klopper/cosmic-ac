@@ -16,6 +16,15 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   - **Features need a visible surface.** If a back-end change has no UI yet, add the smallest UI that lets it be tried and measured, or say in the PR why that isn't possible.
   - Say plainly what was and wasn't verified in a real browser, and with which data (mock vs. live).
 
+- **Failures are always loud, with debug information. No silent errors.** If something can fail, the user and the logs must both be told, in a way that points at the cause:
+  - **No swallowed errors.** No empty `catch`, no `.catch(() => {})`, no `catch { /* ignore */ }`, and no "best effort" step whose failure is dropped. Every `catch` must log with context (`console.error` in the app, `logger.error` in `src/trigger/`) and then either rethrow, return the error, or show it. A rare, genuinely expected condition may be ignored only with a comment saying why it is safe (e.g. Supabase's cookie `setAll` in a Server Component).
+  - **Use the shared error model** (`src/lib/errors.ts`). Server actions the UI calls return `ActionResult` through `guarded()` (`src/lib/guarded.ts`), because Next.js redacts thrown errors in production. Browser code calls them through `callAction()`, which also catches network failures. Every failure carries an error id, where it failed (`scope`), the real message and code, and a time.
+  - **Show it on screen.** A failure appears in the UI as a plain-language message plus an expandable **Debug info** block (`ErrorNotice` / `DebugInfo`). Never a blank state, a spinner that never ends, or an empty list that hides a failed load. Include the ids needed to investigate (chat id, run id, error id). The same error id is in the logs.
+  - **Background work reports back.** Work the browser can't see (the Trigger.dev agent saving or loading a chat) must tell the user when it fails: record it, send it over the stream (see `src/trigger/problems.ts` and `onBeforeTurnComplete`), and log it to the run trace. Do not rely on the runtime's own "logged and continued".
+  - **Fail on missing config, naming it.** A missing env var throws an error that names the variable and where to set it.
+  - **Debug info must never contain secrets**: no keys, tokens, cookies or headers. Messages, codes, ids and timestamps only.
+  - **Test the failure path**, not just the happy path, and say in the PR how you triggered it.
+
 ## Project notes
 
 Cosmic is a ChatGPT/Claude-style chat app.

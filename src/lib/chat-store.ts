@@ -4,6 +4,7 @@ import { sessions } from "@trigger.dev/sdk";
 import { z } from "zod";
 import { requireUserId } from "@/lib/auth";
 import { requireChatOwner } from "@/lib/chat-access";
+import { logError, toAppError, type AppError } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/server";
 import {
   loadMessages,
@@ -69,8 +70,14 @@ export async function renameOwnedChat(chatId: string, title: string) {
   return parsed.data;
 }
 
-/** Delete a chat the signed-in user owns, with its messages. */
-export async function deleteOwnedChat(chatId: string) {
+/**
+ * Delete a chat the signed-in user owns, with its messages. The delete itself
+ * either succeeds or throws. Closing the chat's Trigger.dev session afterwards
+ * is best effort, but its failure is returned (and logged), never swallowed.
+ */
+export async function deleteOwnedChat(
+  chatId: string,
+): Promise<{ sessionCloseError?: AppError }> {
   const userId = await requireUserId();
   await requireChatOwner(chatId);
   const supabase = await createClient();
@@ -83,14 +90,14 @@ export async function deleteOwnedChat(chatId: string) {
   if (error) throw error;
   if (!data?.length) throw new Error("Chat not found");
 
-  // Stop the chat's agent session from taking more turns. Best effort: the
-  // chat is already gone, and nobody can mint a token for it any more.
+  // Stop the chat's agent session from taking more turns. The chat is already
+  // gone and nobody can mint a token for it, so this isn't fatal.
   try {
     await sessions.close(chatId, { reason: "chat deleted" });
+    return {};
   } catch (err) {
-    console.warn(
-      "Couldn't close the Trigger.dev session for a deleted chat",
-      err,
-    );
+    const sessionCloseError = toAppError("server.closeSession", err);
+    logError(sessionCloseError, err);
+    return { sessionCloseError };
   }
 }

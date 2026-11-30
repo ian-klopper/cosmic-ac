@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { deleteChat, renameChat } from "@/app/actions";
 import { signOut } from "@/app/auth/actions";
+import { DebugInfo } from "@/components/error-notice";
+import { callAction, formatDebug, type AppError } from "@/lib/errors";
 import type { ChatSummary } from "@/lib/chat-store";
 
 /** Title shown for a chat that has no messages yet. */
@@ -19,16 +21,28 @@ export function ChatSidebar({
   chats,
   activeChatId,
   userEmail,
+  listError,
+  onRetryList,
   onNewChat,
   onChanged,
+  onNotice,
   onClose,
 }: {
   chats: ChatSummary[];
   activeChatId: string | null;
   userEmail: string | null;
   onNewChat: () => void;
+  /** Why the list couldn't be loaded, if it couldn't. */
+  listError: AppError | null;
+  onRetryList: () => void;
   /** Called after a rename or delete so the list can be reloaded. */
   onChanged: () => void;
+  /** Report something that partly failed (e.g. a delete that left a loose end). */
+  onNotice: (notice: {
+    title: string;
+    error: AppError;
+    tone?: "error" | "warning";
+  }) => void;
   /** Called when the user picks something that should dismiss the drawer. */
   onClose: () => void;
 }) {
@@ -63,8 +77,28 @@ export function ChatSidebar({
         </button>
       </div>
 
+      {listError && (
+        <div
+          role="alert"
+          className="mx-3 mb-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs"
+        >
+          <p className="font-medium">Couldn&apos;t load your chats</p>
+          <p className="mt-0.5 [overflow-wrap:anywhere] text-muted">
+            {listError.message}
+          </p>
+          <DebugInfo text={formatDebug(listError)} />
+          <button
+            type="button"
+            onClick={onRetryList}
+            className="mt-2 rounded-md border border-border px-2 py-1 hover:bg-background"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
       <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-1">
-        {rows.length === 0 && (
+        {rows.length === 0 && !listError && (
           <li className="px-3 py-2 text-sm text-muted">No chats yet.</li>
         )}
         {rows.map((chat) => (
@@ -75,7 +109,14 @@ export function ChatSidebar({
             isDraft={!chats.some((c) => c.id === chat.id)}
             onNavigate={onClose}
             onChanged={onChanged}
-            onDeleted={() => {
+            onDeleted={(warning) => {
+              if (warning) {
+                onNotice({
+                  title: "Chat deleted, but not everything was cleaned up",
+                  error: warning,
+                  tone: "warning",
+                });
+              }
               onChanged();
               // Deleting the chat you're looking at: go to the latest one.
               if (chat.id === activeChatId) router.push("/");
@@ -117,12 +158,12 @@ function ChatRow({
   isDraft: boolean;
   onNavigate: () => void;
   onChanged: () => void;
-  onDeleted: () => void;
+  onDeleted: (warning?: AppError) => void;
 }) {
   const [mode, setMode] = useState<Mode>("idle");
   const [draft, setDraft] = useState(chat.title);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AppError | null>(null);
   const cancelled = useRef(false);
 
   function startRename() {
@@ -140,27 +181,31 @@ function ChatRow({
       return;
     }
     setBusy(true);
-    try {
-      await renameChat(chat.id, title);
-      setMode("idle");
-      onChanged();
-    } catch {
-      setError("Couldn't rename. Try again.");
-    } finally {
-      setBusy(false);
+    const result = await callAction("client.renameChat", () =>
+      renameChat(chat.id, title),
+    );
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
     }
+    setMode("idle");
+    onChanged();
   }
 
   async function confirmDelete() {
     setBusy(true);
     setError(null);
-    try {
-      await deleteChat(chat.id);
-      onDeleted();
-    } catch {
-      setError("Couldn't delete. Try again.");
+    const result = await callAction("client.deleteChat", async () => {
+      const r = await deleteChat(chat.id);
+      return r.ok ? { ok: true as const, data: r.data.sessionCloseError } : r;
+    });
+    if (!result.ok) {
+      setError(result.error);
       setBusy(false);
+      return;
     }
+    onDeleted(result.data);
   }
 
   if (mode === "confirmingDelete") {
@@ -188,11 +233,7 @@ function ChatRow({
             Cancel
           </button>
         </div>
-        {error && (
-          <p role="alert" className="mt-1 text-xs text-red-500">
-            {error}
-          </p>
-        )}
+        {error && <RowError title="Couldn't delete" error={error} />}
       </li>
     );
   }
@@ -224,11 +265,7 @@ function ChatRow({
             className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-foreground"
           />
         </form>
-        {error && (
-          <p role="alert" className="px-1 pt-1 text-xs text-red-500">
-            {error}
-          </p>
-        )}
+        {error && <RowError title="Couldn't rename" error={error} />}
       </li>
     );
   }
@@ -274,6 +311,17 @@ function ChatRow({
         </div>
       )}
     </li>
+  );
+}
+
+/** A failed rename/delete: the real reason, with debug info. */
+function RowError({ title, error }: { title: string; error: AppError }) {
+  return (
+    <div role="alert" className="mt-1 px-1 text-xs text-red-500">
+      <p className="font-medium">{title}</p>
+      <p className="[overflow-wrap:anywhere]">{error.message}</p>
+      <DebugInfo text={formatDebug(error)} />
+    </div>
   );
 }
 

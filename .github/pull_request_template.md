@@ -32,6 +32,7 @@
 - [ ] Desktop
 - [ ] Phone width (no horizontal scroll)
 - [ ] Light and dark
+- [ ] Failure paths: each new way this can fail shows a visible error with debug info (error id, message), and is logged. No silent catches. How I triggered them:
 - [ ] `npm run format:check && npm run lint && npm run typecheck && npm run build`
 
 ## Notes for the reviewer

@@ -12,6 +12,11 @@ labels: ""
 
 <!-- Screens, buttons, states, copy. Cover empty, loading and error states. -->
 
+## When it fails
+
+<!-- What the user sees if this breaks (network, database, permissions, missing config).
+     Every failure must be visible with debug info: no silent errors. -->
+
 ## Phone and desktop
 
 <!-- How it behaves at phone width (drawer, stacking, touch targets) and on desktop. -->
