@@ -168,6 +168,7 @@ Before making it public (custom domain, or protection turned off), note that any
 - **`ApiClientMissingError` in Vercel logs:** `TRIGGER_SECRET_KEY` isn't set for that deployment. Set it and redeploy.
 - **`Missing SUPABASE_URL…`:** the Supabase variables aren't set for that deployment. Set them and redeploy.
 - **Sign-in returns to "That sign-in link is invalid or has expired":** the link was already used, expired, or (PKCE) was opened in a different browser. A redirect to the Site URL instead of `/auth/callback` means the callback URL isn't in Supabase's Redirect URLs.
+- **The chat shows "This conversation isn't being saved", or the sidebar stays empty after you've chatted:** the agent isn't saving. See the next item. Also note the agent runs in Trigger.dev, so deploying the web app alone doesn't change what it does: run `npm run deploy:trigger` from the branch you're testing.
 - **Replies work but nothing is saved, and the run trace shows `Missing SUPABASE_URL or SUPABASE_SECRET_KEY` (or a `chat … does not exist` / permission error):** the Trigger.dev environment is missing the Supabase variables, or the migration hasn't been applied. Saving is best-effort, so the chat itself keeps working while it fails.
 - **No reply, and the run trace shows `invalid x-api-key`:** the agent's `ANTHROPIC_API_KEY` in Trigger.dev is wrong. A valid key starts with `sk-ant-` (from console.anthropic.com → API keys).
 - Run traces are in the Trigger.dev dashboard, or via `npx trigger.dev@latest runs list --env prod` and the Trigger.dev MCP server's `get_run_details`.

@@ -13,6 +13,7 @@ import {
 } from "@/app/actions";
 import { ChatSidebar, MenuIcon } from "@/components/chat-sidebar";
 import { Message } from "@/components/message";
+import { UnsavedNotice } from "@/components/unsaved-notice";
 import { CHAT_AGENT_ID } from "@/lib/chat-config";
 import type { ChatSummary } from "@/lib/chat-store";
 import type { cosmicChat } from "@/trigger/chat";
@@ -44,6 +45,7 @@ export function ChatApp({
   const [chatId, setChatId] = useState(initialChatId);
   const [chats, setChats] = useState(initialChats);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [unsaved, setUnsaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const refreshChats = useCallback(async () => {
@@ -53,6 +55,23 @@ export function ChatApp({
       // Keep showing the list we have; the next change retries.
     }
   }, []);
+
+  // A reply started or a turn ended: reload the list. After a turn, a chat that
+  // still has no title wasn't saved by the agent, so say so.
+  const handleActivity = useCallback(
+    async (phase: "started" | "finished") => {
+      try {
+        const list = await listMyChats();
+        setChats(list);
+        const saved = chatId !== null && list.some((c) => c.id === chatId);
+        if (saved) setUnsaved(false);
+        else if (phase === "finished") setUnsaved(true);
+      } catch {
+        // Keep showing what we have; the next change retries.
+      }
+    },
+    [chatId],
+  );
 
   const newChat = useCallback(async () => {
     setError(null);
@@ -152,12 +171,13 @@ export function ChatApp({
         {error && (
           <p className="p-4 text-center text-sm text-red-500">{error}</p>
         )}
+        {unsaved && <UnsavedNotice />}
         {chatId && (
           <ChatSession
             key={chatId}
             chatId={chatId}
             initialMessages={initialMessages}
-            onActivity={refreshChats}
+            onActivity={handleActivity}
           />
         )}
       </div>
@@ -173,7 +193,7 @@ function ChatSession({
   chatId: string;
   initialMessages: UIMessage[];
   /** Called when a reply starts and when a turn ends, so the sidebar can catch up. */
-  onActivity: () => void;
+  onActivity: (phase: "started" | "finished") => void;
 }) {
   const transport = useTriggerChatTransport<typeof cosmicChat>({
     task: CHAT_AGENT_ID,
@@ -201,11 +221,13 @@ function ChatSession({
     const before = previousStatus.current;
     previousStatus.current = status;
     if (before === status) return;
-    if (
-      (status === "streaming" && before === "submitted") ||
-      (before !== "ready" && (status === "ready" || status === "error"))
+    if (status === "streaming" && before === "submitted") {
+      onActivity("started");
+    } else if (
+      before !== "ready" &&
+      (status === "ready" || status === "error")
     ) {
-      onActivity();
+      onActivity("finished");
     }
   }, [status, onActivity]);
 
