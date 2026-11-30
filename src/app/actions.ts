@@ -6,6 +6,7 @@ import { createOwnedChat, requireChatOwner } from "@/lib/chat-access";
 import { CHAT_AGENT_ID } from "@/lib/chat-config";
 import { deleteOwnedChat, listChats, renameOwnedChat } from "@/lib/chat-store";
 import { guarded, logged } from "@/lib/guarded";
+import { getWebSearchUsage } from "@/lib/tool-usage";
 import type { cosmicChat } from "@/trigger/chat";
 
 const startSession =
@@ -26,6 +27,11 @@ export async function createChat() {
 /** The signed-in user's saved chats, newest first, for the sidebar. */
 export async function listMyChats() {
   return guarded("server.listChats", () => listChats());
+}
+
+/** Free web searches left this month, for the line under the composer. */
+export async function getSearchUsage() {
+  return guarded("server.getSearchUsage", () => getWebSearchUsage());
 }
 
 /** Rename one of the signed-in user's chats. */

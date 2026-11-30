@@ -95,6 +95,8 @@ A tool failure never throws (a throw would make Trigger.dev retry and re-pay eve
 
 Set `TAVILY_API_KEY` (and optionally `JINA_API_KEY`) in `.env.local` for dev and as secret Trigger.dev environment variables for `prod`, then run `npm run deploy:trigger`. Set billing limits and alerts in Trigger.dev, and a monthly cap at the LLM provider.
 
+**Free-search budget.** Tavily's free tier is 1,000 searches a month for the whole account, so each `webSearch` first claims one use from a counter in Postgres (`tool_usage`, one row per month, UTC; `claim_tool_use()` is atomic and refuses past the limit). The agent is told how many are left in a hidden `<tool_budget>` block on the newest user message and after each search, and its system prompt tells it to be frugal when low, push back on requests that would burn many, and say so when none are left. The chat shows "Free web searches left this month: N of 1,000" under the composer (amber when low). It counts attempts, so a search that fails after being claimed still uses one. If the count can't be read the search is refused with a visible error (fail closed). Change the limit with `WEB_SEARCH_MONTHLY_LIMIT` (set in both Trigger.dev and Vercel). **Apply `supabase/migrations/20261130000200_tool_usage.sql` before deploying.**
+
 Run the unit tests (SSRF guard, tools, time context, stop conditions) with `npm test`.
 
 ## Authentication

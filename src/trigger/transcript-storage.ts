@@ -1,9 +1,9 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { logger } from "@trigger.dev/sdk";
 import type { TranscriptChange, TranscriptStorage } from "@trigger.dev/sdk/ai";
 import { logError, toAppError } from "../lib/errors";
 import { loadMessages, titleFromMessage } from "../lib/transcript-rows";
 import { recordProblem } from "./problems";
+import { supabase } from "./supabase";
 
 /**
  * The chat agent's transcript, stored in Supabase Postgres (`chats` and
@@ -23,27 +23,6 @@ import { recordProblem } from "./problems";
  * about it. Every failure is therefore logged here with its context, recorded
  * for the user (problems.ts), and rethrown.
  */
-
-let client: SupabaseClient | undefined;
-
-function supabase() {
-  if (client) return client;
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SECRET_KEY;
-  const missing = [
-    !url && "SUPABASE_URL",
-    !key && "SUPABASE_SECRET_KEY",
-  ].filter(Boolean);
-  if (!url || !key) {
-    throw new Error(
-      `Missing ${missing.join(" and ")}: set ${missing.length > 1 ? "them" : "it"} as Trigger.dev environment variable${missing.length > 1 ? "s" : ""} for this environment, then deploy the agent.`,
-    );
-  }
-  client = createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  return client;
-}
 
 /** The title to set if this changeset carries the chat's first user message. */
 function titleFrom(changes: TranscriptChange[]) {

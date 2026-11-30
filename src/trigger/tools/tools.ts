@@ -16,6 +16,8 @@ import { z } from "zod";
 import { API_NAMES, APIS } from "./apis.ts";
 import { callApiEntry } from "./call-api.ts";
 import { fetchPageContent } from "./fetch-page.ts";
+import { searchWithinQuota } from "./quota.ts";
+import { postgresQuotaStore } from "./quota-store.ts";
 import { ToolError } from "./safety.ts";
 import { searchWeb } from "./web-search.ts";
 import type { ToolFailure } from "../../lib/tool-failure.ts";
@@ -60,7 +62,7 @@ async function runTool<T>(
 
 export const webSearch = tool({
   description:
-    "Search the web for current information: news, recent events, prices, anything that may have changed since your training. Returns titles, URLs and short snippets only. Call fetchPage on a promising URL to read the full text. Cite the URLs you rely on.",
+    "Search the web for current information: news, recent events, prices, anything that may have changed since your training. Returns titles, URLs and short snippets only, and how many free searches are left this month (freeSearchesLeft). Each call uses one of a limited monthly allowance, so search only when it is worth it. Call fetchPage on a promising URL to read the full text. Cite the URLs you rely on.",
   inputSchema: z.object({
     query: z.string().min(2).max(300).describe("What to search for."),
     maxResults: z.number().int().min(1).max(8).default(5),
@@ -70,7 +72,10 @@ export const webSearch = tool({
       .describe('Use "news" for current events.'),
   }),
   execute: (input) =>
-    runTool("tool.webSearch", { query: input.query }, () => searchWeb(input)),
+    runTool("tool.webSearch", { query: input.query }, () =>
+      // Counts one of the free monthly searches first; refuses when none are left.
+      searchWithinQuota(postgresQuotaStore, () => searchWeb(input)),
+    ),
 });
 
 export const fetchPage = tool({

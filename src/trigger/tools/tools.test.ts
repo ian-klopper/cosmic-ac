@@ -3,6 +3,7 @@ import { beforeEach, describe, it } from "node:test";
 import { callApiEntry, clearApiCache } from "./call-api.ts";
 import { fetchPageContent, MAX_OUTPUT_CHARS } from "./fetch-page.ts";
 import { ToolError, type LookupFn } from "./safety.ts";
+import { searchWithinQuota } from "./quota.ts";
 import { searchWeb } from "./web-search.ts";
 
 const publicDns: LookupFn = async (host) =>
@@ -531,5 +532,64 @@ describe("callApi", () => {
       await code(callApiEntry("nope" as never, {}, { fetch: empty.fn })),
       "unknown_api",
     );
+  });
+});
+
+describe("searchWithinQuota", () => {
+  const fakeStore = (state: { used: number }, limit = 3, failWith?: Error) => ({
+    async claim() {
+      if (failWith) throw failWith;
+      if (state.used >= limit) return { allowed: false, used: state.used };
+      state.used += 1;
+      return { allowed: true, used: state.used };
+    },
+    async read() {
+      return state.used;
+    },
+  });
+  const search = async () => ({ results: [] as string[] });
+
+  it("counts each search, reports what is left, then refuses without searching", async () => {
+    process.env.WEB_SEARCH_MONTHLY_LIMIT = "3";
+    try {
+      const state = { used: 0 };
+      const store = fakeStore(state);
+      const first = await searchWithinQuota(store, search);
+      assert.equal(first.freeSearchesLeft, 2);
+      await searchWithinQuota(store, search);
+      assert.equal(
+        (await searchWithinQuota(store, search)).freeSearchesLeft,
+        0,
+      );
+
+      let searched = false;
+      const err = await searchWithinQuota(store, async () => {
+        searched = true;
+        return {};
+      }).catch((e) => e);
+      assert.ok(err instanceof ToolError);
+      assert.equal(err.code, "quota_exhausted");
+      assert.match(err.message, /3 of 3/);
+      assert.match(err.message, /reset/);
+      assert.equal(searched, false);
+      assert.equal(state.used, 3);
+    } finally {
+      delete process.env.WEB_SEARCH_MONTHLY_LIMIT;
+    }
+  });
+
+  it("fails closed, loudly, when the count can't be reached", async () => {
+    let searched = false;
+    const err = await searchWithinQuota(
+      fakeStore({ used: 0 }, 3, new Error("connection refused")),
+      async () => {
+        searched = true;
+        return {};
+      },
+    ).catch((e) => e);
+    assert.ok(err instanceof ToolError);
+    assert.equal(err.code, "quota_unavailable");
+    assert.match(err.message, /connection refused/);
+    assert.equal(searched, false);
   });
 });
