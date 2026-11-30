@@ -74,14 +74,28 @@ Requires Node.js 20.9+ (22 recommended), a [Trigger.dev](https://cloud.trigger.d
 | `npm run format`         | Prettier (with Tailwind class sorting)               |
 | `npm run deploy:trigger` | Deploy the agent to Trigger.dev's `prod` environment |
 
-CI (`.github/workflows/ci.yml`) runs format check, lint, typecheck and build on every push to `main` and every pull request.
+CI (`.github/workflows/ci.yml`) runs format check, lint, typecheck and build on every push to the default branch and every pull request.
 
 ## Deploying
 
-- **Agent:** `npm run deploy:trigger`. Set `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`) in the Trigger.dev dashboard for the `prod` environment.
-- **Web app:** deploy to Vercel (or any Next.js host). Set `TRIGGER_SECRET_KEY` to the **prod** secret key.
+The app is two deployments that talk to each other: the web app on Vercel, and the chat agent on Trigger.dev. Vercel never calls Claude; the agent does.
 
-Don't deploy publicly until real auth replaces `src/lib/chat-access.ts`. Without it, anyone who can load the page can spend your Anthropic credits.
+| Piece   | Where                                                   | Needs                                                  | How it deploys                              |
+| ------- | ------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------- |
+| Web app | Vercel project `cosmic-ac`                              | `TRIGGER_SECRET_KEY` = the **prod** key (`tr_prod_…`)  | Automatically on push to the default branch |
+| Agent   | Trigger.dev project `proj_ejdmkdskqtwnufgpzhzj`, `prod` | `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`) | `npm run deploy:trigger` (manual)           |
+
+- Set each variable in its own dashboard. Vercel only reads new variables on the next deployment, so redeploy after changing them. Trigger.dev variables apply to new runs, so start a **New chat** after changing them.
+- Deploy the agent whenever `src/trigger/` changes. Pushing only redeploys the web app.
+- The Vercel project uses Vercel Authentication for all deployments except custom domains, so `cosmic-ac.vercel.app` is only reachable by members of the Vercel team.
+
+Don't make it public (custom domain, or protection turned off) until real auth replaces `src/lib/chat-access.ts`. Without it, anyone who can load the page can spend your Anthropic credits.
+
+### Troubleshooting
+
+- **`ApiClientMissingError` in Vercel logs:** `TRIGGER_SECRET_KEY` isn't set for that deployment. Set it and redeploy.
+- **No reply, and the run trace shows `invalid x-api-key`:** the agent's `ANTHROPIC_API_KEY` in Trigger.dev is wrong. A valid key starts with `sk-ant-` (from console.anthropic.com → API keys).
+- Run traces are in the Trigger.dev dashboard, or via `npx trigger.dev@latest runs list --env prod` and the Trigger.dev MCP server's `get_run_details`.
 
 ## Roadmap ideas
 
