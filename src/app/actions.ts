@@ -12,6 +12,11 @@ import {
   setOwnedChatModel,
 } from "@/lib/chat-store";
 import { guarded, logged } from "@/lib/guarded";
+import {
+  listProviderKeys,
+  removeProviderKey,
+  saveProviderKey,
+} from "@/lib/provider-keys";
 import { getWebSearchUsage } from "@/lib/tool-usage";
 import type { cosmicChat } from "@/trigger/chat";
 
@@ -64,6 +69,23 @@ export async function setChatModel(
   return guarded("server.setChatModel", () =>
     setOwnedChatModel(chatId, modelId, effort),
   );
+}
+
+/** Which providers the user has a key for (status only: never the key). */
+export async function listMyProviderKeys() {
+  return guarded("server.listProviderKeys", () => listProviderKeys());
+}
+
+/** Test a key with its provider, then save it encrypted. Nothing is saved if the test fails. */
+export async function saveMyProviderKey(provider: string, key: string) {
+  return guarded("server.saveProviderKey", () =>
+    saveProviderKey(provider, key),
+  );
+}
+
+/** Delete the user's key for a provider. */
+export async function removeMyProviderKey(provider: string) {
+  return guarded("server.removeProviderKey", () => removeProviderKey(provider));
 }
 
 /** Called by the transport on the first message to create the durable session. */

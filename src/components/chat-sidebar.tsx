@@ -129,6 +129,13 @@ export function ChatSidebar({
         <span className="min-w-0 truncate text-sm text-muted">
           {userEmail ?? "Signed in"}
         </span>
+        <Link
+          href="/settings/keys"
+          onClick={onClose}
+          className="shrink-0 rounded-lg px-2 py-1 text-sm text-muted hover:bg-background"
+        >
+          API keys
+        </Link>
         <form action={signOut}>
           <button
             type="submit"

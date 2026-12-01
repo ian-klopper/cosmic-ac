@@ -181,7 +181,7 @@ The app is two deployments that talk to each other: the web app on Vercel, and t
 | Piece   | Where                                                   | Needs                                                                                             | How it deploys                              |
 | ------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | Web app | Vercel project `cosmic-ac`                              | `TRIGGER_SECRET_KEY` = the **prod** key (`tr_prod_…`), `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Automatically on push to the default branch |
-| Agent   | Trigger.dev project `proj_ejdmkdskqtwnufgpzhzj`, `prod` | `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`), `SUPABASE_URL`, `SUPABASE_SECRET_KEY`     | `npm run deploy:trigger` (manual)           |
+| Agent   | Trigger.dev project `proj_ejdmkdskqtwnufgpzhzj`, `prod` | `ANTHROPIC_API_KEY`, `PROVIDER_KEY_ENCRYPTION_KEY`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`         | `npm run deploy:trigger` (manual)           |
 
 - Set each variable in its own dashboard. Vercel only reads new variables on the next deployment, so redeploy after changing them. Trigger.dev variables apply to new runs, so start a **New chat** after changing them.
 - Run new database migrations before deploying code that needs them ([Running migrations](#running-migrations)).
