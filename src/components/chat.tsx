@@ -9,15 +9,26 @@ import {
   createChat,
   getSearchUsage,
   listMyChats,
+  listMyProviderKeys,
   mintChatAccessToken,
+  setChatModel,
   startChatSession,
 } from "@/app/actions";
 import { ChatSidebar, MenuIcon } from "@/components/chat-sidebar";
 import { ErrorNotice } from "@/components/error-notice";
 import { Message } from "@/components/message";
+import { KeyDialog } from "@/components/key-dialog";
+import { Badge, ModelPicker, type Choice } from "@/components/model-picker";
 import { UnsavedNotice } from "@/components/unsaved-notice";
 import { AGENT_PROBLEM_PART, CHAT_AGENT_ID } from "@/lib/chat-config";
 import { callAction, toAppError, type AppError } from "@/lib/errors";
+import { getModel, keyProviderOf } from "@/lib/models";
+import { parseAgentError } from "@/lib/provider-errors";
+import {
+  PROVIDER_INFO,
+  type KeyProvider,
+  type KeyStatus,
+} from "@/lib/providers";
 import type { ChatSummary } from "@/lib/chat-store";
 import { isLow, type ToolUsage } from "@/lib/tool-quota";
 import type { cosmicChat } from "@/trigger/chat";
@@ -40,11 +51,20 @@ export function ChatApp({
   chatId: initialChatId,
   initialMessages,
   initialChats,
+  initialChoice,
+  choiceWarning,
+  choiceError,
 }: {
   userEmail: string | null;
   chatId: string | null;
   initialMessages: UIMessage[];
   initialChats: ChatSummary[];
+  /** The model and effort this chat opens on (the default for a brand-new user). */
+  initialChoice: Choice;
+  /** The saved model was removed, so the chat opened on the default: say so. */
+  choiceWarning?: string;
+  /** The saved choice couldn't be read: shown in the composer with Debug info. */
+  choiceError?: AppError;
 }) {
   const router = useRouter();
   const [chatId, setChatId] = useState(initialChatId);
@@ -241,6 +261,9 @@ export function ChatApp({
             key={chatId}
             chatId={chatId}
             initialMessages={initialMessages}
+            initialChoice={initialChoice}
+            choiceWarning={choiceWarning}
+            choiceError={choiceError}
             onActivity={handleActivity}
             onAgentProblem={handleAgentProblem}
             usage={usage}
@@ -256,6 +279,9 @@ export function ChatApp({
 function ChatSession({
   chatId,
   initialMessages,
+  initialChoice,
+  choiceWarning,
+  choiceError,
   onActivity,
   onAgentProblem,
   usage,
@@ -264,6 +290,9 @@ function ChatSession({
 }: {
   chatId: string;
   initialMessages: UIMessage[];
+  initialChoice: Choice;
+  choiceWarning?: string;
+  choiceError?: AppError;
   /** Called when a reply starts and when a turn ends, so the sidebar can catch up. */
   onActivity: (phase: "started" | "finished") => void;
   /** Called when the agent reports that it couldn't save or load this chat. */
@@ -273,10 +302,70 @@ function ChatSession({
   usageError: AppError | null;
   onRetryUsage: () => void;
 }) {
+  // The model and effort for the next message. Sent with every turn as client
+  // data; the agent checks it against its own list and never trusts it.
+  const [choice, setChoice] = useState<Choice>(initialChoice);
+  const [saving, setSaving] = useState(false);
+  const [pickError, setPickError] = useState<AppError | null>(null);
+
+  // Which provider keys the user has (status only), for the picker's badges and
+  // the "needs a key" flow. A failed load is shown, never an empty menu.
+  const [keys, setKeys] = useState<KeyStatus[] | null>(null);
+  const [keysError, setKeysError] = useState<AppError | null>(null);
+  const [keyDialog, setKeyDialog] = useState<{
+    provider: KeyProvider;
+    then?: Choice;
+  } | null>(null);
+  const [missingKey, setMissingKey] = useState<KeyProvider | null>(null);
+  const hasKey = (p: KeyProvider) =>
+    keys?.find((k) => k.provider === p)?.last4 != null;
+
+  const loadKeys = useCallback(async () => {
+    const result = await callAction(
+      "client.listProviderKeys",
+      listMyProviderKeys,
+    );
+    if (!result.ok) {
+      setKeysError(result.error);
+      return null;
+    }
+    setKeysError(null);
+    setKeys(result.data);
+    return result.data;
+  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    void callAction("client.listProviderKeys", listMyProviderKeys).then(
+      (result) => {
+        if (cancelled) return;
+        if (result.ok) setKeys(result.data);
+        else setKeysError(result.error);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const [warning, setWarning] = useState<AppError | null>(() =>
+    choiceWarning
+      ? {
+          scope: "client.model",
+          errorId: "n/a",
+          message: choiceWarning,
+          code: "model_removed",
+          at: new Date().toISOString(),
+        }
+      : null,
+  );
+
   const transport = useTriggerChatTransport<typeof cosmicChat>({
     task: CHAT_AGENT_ID,
     accessToken: ({ chatId }) => mintChatAccessToken(chatId),
     startSession: ({ chatId }) => startChatSession({ chatId }),
+    clientData: {
+      model: choice.modelId,
+      ...(choice.effort ? { effort: choice.effort } : {}),
+    },
   });
 
   const { messages, sendMessage, stop, status, error } = useChat({
@@ -290,14 +379,22 @@ function ChatSession({
       }
     },
   });
-  const chatError = useMemo(
-    () => (error ? toAppError("client.chat", error) : null),
-    [error],
-  );
+  // The agent tags failures about a provider key ("[provider_key_rejected:groq]
+  // …") so the notice can offer a button to fix the key.
+  const chatError = useMemo(() => {
+    if (!error) return null;
+    const app = toAppError("client.chat", error);
+    const parsed = parseAgentError(app.message);
+    return {
+      app: { ...app, message: parsed.message, code: parsed.code ?? app.code },
+      provider: parsed.provider,
+      code: parsed.code,
+    };
+  }, [error]);
   useEffect(() => {
     if (chatError && error) {
       console.error(
-        `[client.chat] ${chatError.errorId} ${chatError.message}`,
+        `[client.chat] ${chatError.app.errorId} ${chatError.app.message}`,
         error,
       );
     }
@@ -327,9 +424,55 @@ function ChatSession({
     }
   }, [status, onActivity]);
 
-  function send(text: string) {
+  // Switch model/effort. Shown at once, saved for this chat, and put back (with
+  // the reason on screen) if the save fails. Works while a reply streams: it
+  // applies to the next message.
+  async function pick(next: Choice) {
+    const before = choice;
+    setChoice(next);
+    setPickError(null);
+    setWarning(null);
+    setSaving(true);
+    const result = await callAction("client.setChatModel", () =>
+      setChatModel(chatId, next.modelId, next.effort),
+    );
+    setSaving(false);
+    if (!result.ok) {
+      setChoice(before);
+      setPickError(result.error);
+      return;
+    }
+    setChoice({ modelId: result.data.modelId, effort: result.data.effort });
+  }
+
+  // A model that needs a key opens the add-key dialog instead of being picked
+  // without one; the pick completes once the key is saved.
+  function choose(next: Choice) {
+    const model = getModel(next.modelId);
+    const provider = model ? keyProviderOf(model) : null;
+    if (provider && !hasKey(provider)) {
+      setKeyDialog({ provider, then: next });
+      return;
+    }
+    void pick(next);
+  }
+
+  async function send(text: string) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
+    // The key may have been removed in another tab: check before sending, and
+    // keep the message in the box if it can't go.
+    const model = getModel(choice.modelId);
+    const provider = model ? keyProviderOf(model) : null;
+    if (provider) {
+      const fresh = await loadKeys();
+      if (!fresh) return;
+      if (!fresh.find((k) => k.provider === provider)?.last4) {
+        setMissingKey(provider);
+        return;
+      }
+      setMissingKey(null);
+    }
     // The browser's time zone rides along as message metadata. The agent adds
     // the send time itself (server clock) and keeps the zone only if it's real.
     void sendMessage({
@@ -377,8 +520,30 @@ function ChatSession({
           )}
           {chatError && (
             <ErrorNotice
-              title="Couldn't get a response"
-              error={chatError}
+              title={
+                chatError.provider
+                  ? `Couldn't get a response from ${PROVIDER_INFO[chatError.provider].label}`
+                  : "Couldn't get a response"
+              }
+              error={chatError.app}
+              action={
+                chatError.provider &&
+                (chatError.code === "provider_key_rejected" ||
+                  chatError.code === "provider_key_missing") ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setKeyDialog({ provider: chatError.provider! })
+                    }
+                    className="rounded-md bg-foreground px-3 py-1 text-xs font-medium text-background"
+                  >
+                    {chatError.code === "provider_key_missing"
+                      ? "Add"
+                      : "Update"}{" "}
+                    your {PROVIDER_INFO[chatError.provider].label} key
+                  </button>
+                ) : undefined
+              }
               extra={{ "chat id": chatId, status }}
             />
           )}
@@ -412,6 +577,18 @@ function ChatSession({
             aria-label="Message"
             className="field-sizing-content max-h-48 min-h-10 flex-1 resize-none bg-transparent px-3 py-2 outline-none"
           />
+          <ModelPicker
+            choice={choice}
+            onChange={choose}
+            badges={(m) => {
+              const p = keyProviderOf(m);
+              return p ? (
+                <Badge>{hasKey(p) ? "Key added" : "Needs key"}</Badge>
+              ) : null;
+            }}
+            streaming={busy}
+            saving={saving}
+          />
           {busy ? (
             <button
               type="button"
@@ -430,6 +607,63 @@ function ChatSession({
             </button>
           )}
         </form>
+        {missingKey && (
+          <ErrorNotice
+            className="mx-auto mt-2 max-w-3xl"
+            title={`Your message wasn't sent: no ${PROVIDER_INFO[missingKey].label} key`}
+            error={{
+              scope: "client.send",
+              errorId: "n/a",
+              message: `This chat uses a ${PROVIDER_INFO[missingKey].label} model, but no ${PROVIDER_INFO[missingKey].label} key is saved (it may have been removed in another tab). Add the key, or pick another model.`,
+              code: "provider_key_missing",
+              at: new Date().toISOString(),
+            }}
+            extra={{ "chat id": chatId }}
+            action={
+              <button
+                type="button"
+                onClick={() => setKeyDialog({ provider: missingKey })}
+                className="rounded-md bg-foreground px-3 py-1 text-xs font-medium text-background"
+              >
+                Add your {PROVIDER_INFO[missingKey].label} key
+              </button>
+            }
+            onDismiss={() => setMissingKey(null)}
+          />
+        )}
+        {keysError && (
+          <ErrorNotice
+            className="mx-auto mt-2 max-w-3xl"
+            title="Couldn't check your API keys"
+            error={keysError}
+            tone="warning"
+            onRetry={() => void loadKeys()}
+          />
+        )}
+        {warning && (
+          <ErrorNotice
+            className="mx-auto mt-2 max-w-3xl"
+            title="Model no longer available"
+            error={warning}
+            extra={{ "chat id": chatId }}
+            tone="warning"
+            onDismiss={() => setWarning(null)}
+          />
+        )}
+        {(pickError ?? choiceError) && (
+          <ErrorNotice
+            className="mx-auto mt-2 max-w-3xl"
+            title={
+              pickError
+                ? "Couldn't save the model choice"
+                : "Couldn't load this chat's model choice"
+            }
+            error={(pickError ?? choiceError)!}
+            extra={{ "chat id": chatId }}
+            tone="warning"
+            onDismiss={pickError ? () => setPickError(null) : undefined}
+          />
+        )}
         {usageError && (
           <ErrorNotice
             className="mx-auto mt-2 max-w-3xl"
@@ -437,6 +671,29 @@ function ChatSession({
             error={usageError}
             tone="warning"
             onRetry={onRetryUsage}
+          />
+        )}
+        {keyDialog && (
+          <KeyDialog
+            provider={keyDialog.provider}
+            status={
+              keys?.find((k) => k.provider === keyDialog.provider) ?? {
+                provider: keyDialog.provider,
+                last4: null,
+                updatedAt: null,
+              }
+            }
+            onClose={() => setKeyDialog(null)}
+            onSaved={(next) => {
+              setKeys((prev) => [
+                ...(prev ?? []).filter((k) => k.provider !== next.provider),
+                next,
+              ]);
+              setMissingKey(null);
+              const then = keyDialog.then;
+              setKeyDialog(null);
+              if (then) void pick(then);
+            }}
           />
         )}
         <p className="mt-2 text-center text-xs text-muted">

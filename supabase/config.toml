@@ -1,0 +1,10 @@
+# Minimal Supabase CLI config. The CLI needs this file to run `supabase link`
+# and `supabase db push` (see .github/workflows/deploy.yml). Migrations live in
+# ./migrations and are applied in filename order.
+#
+# This does not describe the hosted projects (dev and prod are linked by
+# project ref at deploy time); it is only here so the CLI works in CI.
+project_id = "cosmic-ac"
+
+[db]
+major_version = 17

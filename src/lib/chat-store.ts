@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireUserId } from "@/lib/auth";
 import { requireChatOwner } from "@/lib/chat-access";
 import { logError, toAppError, type AppError } from "@/lib/errors";
+import { resolveModel, resolveSaved, type SavedChoice } from "@/lib/models";
 import { createClient } from "@/lib/supabase/server";
 import {
   loadMessages,
@@ -100,4 +101,49 @@ export async function deleteOwnedChat(
     logError(sessionCloseError, err);
     return { sessionCloseError };
   }
+}
+
+/**
+ * The model and effort a chat opens on. A saved model that has since been
+ * removed from the registry comes back as the default plus a `warning` naming
+ * it. Throws unless the signed-in user owns the chat.
+ */
+export async function getChatChoice(chatId: string): Promise<SavedChoice> {
+  const userId = await requireUserId();
+  await requireChatOwner(chatId);
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("chats")
+    .select("model, effort")
+    .eq("id", chatId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error("Chat not found");
+  return resolveSaved(data);
+}
+
+/**
+ * Save the model and effort for a chat the signed-in user owns. Validated
+ * against the registry (an unknown id throws, naming it); an effort the model
+ * doesn't support is clamped. Returns what was actually saved.
+ */
+export async function setOwnedChatModel(
+  chatId: string,
+  modelId: string,
+  effort: string | null,
+): Promise<SavedChoice> {
+  const userId = await requireUserId();
+  await requireChatOwner(chatId);
+  const resolved = resolveModel({ modelId, effort: effort ?? undefined });
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("chats")
+    .update({ model: resolved.model.id, effort: resolved.effort })
+    .eq("id", chatId)
+    .eq("user_id", userId)
+    .select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("Chat not found");
+  return { modelId: resolved.model.id, effort: resolved.effort };
 }

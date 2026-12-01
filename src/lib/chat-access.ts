@@ -42,6 +42,34 @@ export async function getLatestChat() {
 }
 
 /**
+ * The choice a brand-new chat starts from: the one saved on the user's most
+ * recently active chat that has been used (it has a title). Null when they
+ * have no such chat or it never saved a choice, which means the default.
+ */
+export async function getLastChoice(): Promise<{
+  model: string | null;
+  effort: string | null;
+} | null> {
+  const userId = await requireUserId();
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("chats")
+    .select("model, effort")
+    .eq("user_id", userId)
+    .not("title", "is", null)
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return data
+    ? {
+        model: (data.model as string | null) ?? null,
+        effort: (data.effort as string | null) ?? null,
+      }
+    : null;
+}
+
+/**
  * Create a chat owned by the signed-in user and return its id.
  *
  * Always a new chat, never a reused blank one: a chat whose agent session has
@@ -54,9 +82,13 @@ export async function createOwnedChat(): Promise<string> {
   const userId = await requireUserId();
   const supabase = await createClient();
   const id = randomUUID();
-  const { error } = await supabase
-    .from("chats")
-    .insert({ id, user_id: userId });
+  // A new chat starts on the user's last choice of model and effort.
+  const last = await getLastChoice();
+  const { error } = await supabase.from("chats").insert({
+    id,
+    user_id: userId,
+    ...(last?.model ? { model: last.model, effort: last.effort } : {}),
+  });
   if (error) throw error;
   return id;
 }

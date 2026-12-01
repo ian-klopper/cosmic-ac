@@ -37,4 +37,4 @@
 
 ## Notes for the reviewer
 
-<!-- Migrations to run, env vars to set, deploys needed (e.g. `npm run deploy:trigger`). -->
+<!-- New migrations (they run automatically on merge to `dev`/`main`; say if one isn't backward compatible), new env vars to set per environment (Vercel, Trigger.dev, GitHub Environments). -->

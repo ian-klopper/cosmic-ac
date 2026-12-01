@@ -1,11 +1,16 @@
 name: CI
 
+# Checks that must pass before code is merged. Runs on every pull request, and
+# deploy.yml calls it again (workflow_call) on pushes to dev and main so a
+# deploy never starts from code that fails these checks.
 on:
-  push:
-    # The repo's default (and Vercel production) branch, plus main in case
-    # the default branch is renamed later.
-    branches: [main, claude/youthful-cerf-cy2qfb]
   pull_request:
+  workflow_call:
+
+# A newer push to the same pull request cancels the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -14,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npm run format:check

@@ -12,10 +12,16 @@
     "test": "node --test \"src/**/*.test.ts\"",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "deploy:trigger": "trigger deploy --env prod"
+    "deploy:trigger:staging": "trigger deploy --env staging",
+    "deploy:trigger:prod": "trigger deploy --env prod"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.112",
+    "@ai-sdk/cerebras": "^3.0.98",
+    "@ai-sdk/google": "^4.0.129",
+    "@ai-sdk/groq": "^4.0.89",
+    "@ai-sdk/mistral": "^4.0.92",
+    "@ai-sdk/openai-compatible": "^3.0.97",
     "@ai-sdk/otel": "^1.0.185",
     "@ai-sdk/react": "^4.0.190",
     "@mozilla/readability": "^0.6.0",

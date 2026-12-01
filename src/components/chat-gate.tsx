@@ -4,7 +4,13 @@ import { ChatApp } from "@/components/chat";
 import { SignIn } from "@/components/sign-in";
 import { getCurrentUser } from "@/lib/auth";
 import { getLatestChat, isChatId, ownsChat } from "@/lib/chat-access";
-import { listChats, loadChatMessages } from "@/lib/chat-store";
+import { getChatChoice, listChats, loadChatMessages } from "@/lib/chat-store";
+import {
+  DEFAULT_EFFORT,
+  DEFAULT_MODEL_ID,
+  type SavedChoice,
+} from "@/lib/models";
+import { logError, toAppError, type AppError } from "@/lib/errors";
 import { readSupabaseEnv } from "@/lib/supabase/env";
 
 /**
@@ -40,9 +46,10 @@ export async function ChatGate({
   }
 
   const id = requestedId ?? (await getLatestChat())?.id ?? null;
-  const [messages, chats] = await Promise.all([
+  const [messages, chats, choice] = await Promise.all([
     id ? loadChatMessages(id) : [],
     listChats(),
+    id ? loadChoice(id) : ({ saved: DEFAULT_CHOICE } as ChoiceResult),
   ]);
   return (
     <ChatApp
@@ -51,6 +58,12 @@ export async function ChatGate({
       chatId={id}
       initialMessages={messages}
       initialChats={chats}
+      initialChoice={{
+        modelId: choice.saved.modelId,
+        effort: choice.saved.effort,
+      }}
+      choiceWarning={choice.saved.warning}
+      choiceError={choice.error}
     />
   );
 }
@@ -70,4 +83,26 @@ function NotConfigured() {
       </div>
     </main>
   );
+}
+
+const DEFAULT_CHOICE: SavedChoice = {
+  modelId: DEFAULT_MODEL_ID,
+  effort: DEFAULT_EFFORT,
+};
+
+/**
+ * A chat's saved model and effort. If they can't be read, the chat still
+ * opens, on the default, and the error is passed on to be shown in the
+ * composer with Debug info (never a blank menu).
+ */
+type ChoiceResult = { saved: SavedChoice; error?: AppError };
+
+async function loadChoice(chatId: string): Promise<ChoiceResult> {
+  try {
+    return { saved: await getChatChoice(chatId) };
+  } catch (err) {
+    const error = toAppError("server.getChatChoice", err);
+    logError(error, err);
+    return { saved: DEFAULT_CHOICE, error };
+  }
 }

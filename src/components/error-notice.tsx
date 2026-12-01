@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { formatDebug, type AppError } from "@/lib/errors";
 
 /**
@@ -12,6 +13,7 @@ export function ErrorNotice({
   tone = "error",
   onRetry,
   onDismiss,
+  action,
   className = "",
 }: {
   title: string;
@@ -21,6 +23,8 @@ export function ErrorNotice({
   tone?: "error" | "warning";
   onRetry?: () => void;
   onDismiss?: () => void;
+  /** An extra button or link, e.g. "Update your key". */
+  action?: ReactNode;
   className?: string;
 }) {
   const colors =
@@ -37,8 +41,9 @@ export function ErrorNotice({
         {error.message}
       </p>
       <DebugInfo text={formatDebug(error, extra)} />
-      {(onRetry || onDismiss) && (
-        <div className="mt-2 flex gap-2">
+      {(onRetry || onDismiss || action) && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {action}
           {onRetry && (
             <button
               type="button"
