@@ -12,7 +12,8 @@
     "test": "node --test \"src/**/*.test.ts\"",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "deploy:trigger": "trigger deploy --env prod"
+    "deploy:trigger:staging": "trigger deploy --env staging",
+    "deploy:trigger:prod": "trigger deploy --env prod"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.112",

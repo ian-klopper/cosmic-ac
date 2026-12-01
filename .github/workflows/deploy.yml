@@ -1,0 +1,92 @@
+name: Deploy
+
+# Pushing to `dev` deploys the dev environment; pushing to `main` deploys prod.
+# Vercel deploys the web app by itself on every push. This workflow does the
+# rest, in order, and stops at the first failure:
+#
+#   check  ->  migrate the database  ->  deploy the Trigger.dev agent
+#
+# dev  -> Supabase dev project  + Trigger.dev "staging" environment
+# main -> Supabase prod project + Trigger.dev "prod" environment
+#
+# Each branch uses its own GitHub Environment (Settings -> Environments), which
+# holds that environment's secrets. See "Deploying" in the README for setup.
+on:
+  push:
+    branches: [dev, main]
+
+# One deploy per environment at a time, and never cancel one halfway through a
+# migration: a queued deploy waits for the running one.
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  migrate:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'production' || 'development' }}
+    steps:
+      - uses: actions/checkout@v4
+      # Fail by name when a secret is missing, instead of a vague CLI error.
+      - name: Check secrets are set
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          missing=""
+          for name in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secret(s):$missing. Add them under Settings -> Environments -> ${{ github.ref_name == 'main' && 'production' || 'development' }} (see README, Deploying)."
+            exit 1
+          fi
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Link the Supabase project
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+      - name: Show what will be applied
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: supabase db push --dry-run
+      - name: Apply migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: supabase db push
+
+  deploy-agent:
+    needs: migrate
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'production' || 'development' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Check secrets are set
+        env:
+          TRIGGER_ACCESS_TOKEN: ${{ secrets.TRIGGER_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$TRIGGER_ACCESS_TOKEN" ]; then
+            echo "::error::Missing secret TRIGGER_ACCESS_TOKEN. Add the Trigger.dev API key for this environment under Settings -> Environments -> ${{ github.ref_name == 'main' && 'production' || 'development' }} (see README, Deploying)."
+            exit 1
+          fi
+      # Uses the trigger.dev CLI pinned in package-lock.json, so CI and local match.
+      - name: Deploy the agent to Trigger.dev (${{ github.ref_name == 'main' && 'prod' || 'staging' }})
+        env:
+          TRIGGER_ACCESS_TOKEN: ${{ secrets.TRIGGER_ACCESS_TOKEN }}
+        run: npx trigger deploy --env ${{ github.ref_name == 'main' && 'prod' || 'staging' }} --external-id "${{ github.sha }}"
