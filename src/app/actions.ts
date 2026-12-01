@@ -4,7 +4,13 @@ import { auth } from "@trigger.dev/sdk";
 import { chat } from "@trigger.dev/sdk/ai";
 import { createOwnedChat, requireChatOwner } from "@/lib/chat-access";
 import { CHAT_AGENT_ID } from "@/lib/chat-config";
-import { deleteOwnedChat, listChats, renameOwnedChat } from "@/lib/chat-store";
+import {
+  deleteOwnedChat,
+  getChatChoice,
+  listChats,
+  renameOwnedChat,
+  setOwnedChatModel,
+} from "@/lib/chat-store";
 import { guarded, logged } from "@/lib/guarded";
 import { getWebSearchUsage } from "@/lib/tool-usage";
 import type { cosmicChat } from "@/trigger/chat";
@@ -42,6 +48,22 @@ export async function renameChat(chatId: string, title: string) {
 /** Delete one of the signed-in user's chats and its messages. */
 export async function deleteChat(chatId: string) {
   return guarded("server.deleteChat", () => deleteOwnedChat(chatId));
+}
+
+/** The model and effort a chat opens on (the picker's initial state and its retry). */
+export async function getModelChoice(chatId: string) {
+  return guarded("server.getModelChoice", () => getChatChoice(chatId));
+}
+
+/** Save the model and effort picked for a chat. Returns what was actually saved. */
+export async function setChatModel(
+  chatId: string,
+  modelId: string,
+  effort: string | null,
+) {
+  return guarded("server.setChatModel", () =>
+    setOwnedChatModel(chatId, modelId, effort),
+  );
 }
 
 /** Called by the transport on the first message to create the durable session. */

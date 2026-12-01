@@ -2,6 +2,7 @@ import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ErrorNotice } from "@/components/error-notice";
+import { describeAnswer, describeFallback, readAnswerInfo } from "@/lib/models";
 import { isToolFailure, type ToolFailure } from "@/lib/tool-failure";
 import { INTERRUPTED_PART_TYPE } from "@/lib/transcript-rows";
 
@@ -193,6 +194,8 @@ export function Message({
     );
   }
 
+  const answer = readAnswerInfo(message.metadata);
+  const fallback = answer ? describeFallback(answer) : null;
   return (
     <div className="flex flex-col gap-3">
       {message.parts.map((part, i) => {
@@ -234,6 +237,16 @@ export function Message({
         }
         return null;
       })}
+      {answer && (
+        <p
+          className="text-xs text-muted"
+          data-testid="answer-label"
+          title="The model and effort that produced this answer"
+        >
+          {describeAnswer(answer)}
+          {fallback ? ` — ${fallback}` : ""}
+        </p>
+      )}
     </div>
   );
 }

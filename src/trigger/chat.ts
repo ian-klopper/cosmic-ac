@@ -1,18 +1,22 @@
 import { chat } from "@trigger.dev/sdk/ai";
-import { logger } from "@trigger.dev/sdk";
-import { anthropic } from "@ai-sdk/anthropic";
+import { logger, tags } from "@trigger.dev/sdk";
+import { z } from "zod";
 import { AGENT_PROBLEM_PART, CHAT_AGENT_ID } from "../lib/chat-config";
+import {
+  resolveModel,
+  type AnswerInfo,
+  type ResolvedChoice,
+} from "../lib/models";
 import { stampIncoming, withTimeContext } from "../lib/time-context";
 import { withToolBudget, type ToolUsage } from "../lib/tool-quota";
 import { toAppError, logError } from "../lib/errors";
 import { agentStopConditions } from "./guards";
+import { languageModelFor, providerOptionsFor } from "./model-options";
 import { takeProblems } from "./problems";
 import { readWebSearchUsage } from "./tools/quota";
 import { postgresQuotaStore } from "./tools/quota-store";
 import { chatTools } from "./tools/tools";
 import { supabaseTranscriptStorage } from "./transcript-storage";
-
-const MODEL = process.env.ANTHROPIC_MODEL ?? "claude-opus-5-5";
 
 const SYSTEM_PROMPT = `You are Cosmic, a helpful, knowledgeable assistant.
 Answer clearly and directly. Use Markdown for structure when it helps (lists, tables, code blocks with a language tag), and keep casual replies short.
@@ -42,6 +46,14 @@ The system adds a <time_context> block at the start of each user message. The us
  */
 export const cosmicChat = chat.agent({
   id: CHAT_AGENT_ID,
+  // What the browser sends with every turn: the model and effort the user
+  // picked. Kept loose on purpose: the registry check below rejects a bad id
+  // with an error that names it, instead of a generic schema failure. It is
+  // never trusted: the model and effort are looked up in the registry.
+  clientDataSchema: z.object({
+    model: z.string().optional(),
+    effort: z.string().optional(),
+  }),
   storage: supabaseTranscriptStorage,
   // Declared here too so the runtime can re-run each tool's output mapping when
   // it rebuilds earlier turns from saved history.
@@ -68,7 +80,10 @@ export const cosmicChat = chat.agent({
       });
     }
   },
-  run: async ({ messages, signal, streamText, tools, chatId }) => {
+  run: async ({ messages, signal, streamText, tools, chatId, clientData }) => {
+    const choice = chooseModel(chatId, clientData);
+    stampAnswer(chatId, choice);
+
     // The model's copy of the conversation gets a hidden time-context block on
     // each user message. The UI messages (saved, streamed, shown) are untouched.
     const withTime = withTimeContext(messages, chat.history.all());
@@ -95,23 +110,91 @@ export const cosmicChat = chat.agent({
     }
 
     return streamText({
-      model: anthropic(MODEL),
+      model: languageModelFor(choice),
       system: SYSTEM_PROMPT,
       messages: withToolBudget(withTime.messages, usage),
       tools,
       abortSignal: signal,
       // A step cap and a token budget bound a runaway search/fetch loop.
       stopWhen: agentStopConditions(),
-      providerOptions: {
-        anthropic: {
-          // Stream a readable summary of the model's reasoning to the UI.
-          thinking: { type: "adaptive", display: "summarized" },
-          effort: "medium",
-          // If the model declines a request, the API retries it on a
-          // fallback model chosen by refusal category.
-          fallbacks: "default",
-        },
-      },
+      providerOptions: providerOptionsFor(choice),
     });
   },
 });
+
+/**
+ * The model and effort for this turn, from what the browser sent. An id that
+ * isn't in the registry (a tampered or stale tab) fails the turn with an error
+ * that names it, logged with an id; nothing falls back silently.
+ */
+function chooseModel(
+  chatId: string,
+  clientData: { model?: string; effort?: string } | undefined,
+): ResolvedChoice {
+  try {
+    const choice = resolveModel({
+      modelId: clientData?.model,
+      effort: clientData?.effort,
+    });
+    if (choice.clampedFrom) {
+      logger.warn(
+        "Effort not supported by the model; using the closest level",
+        {
+          chatId,
+          model: choice.model.id,
+          requested: choice.clampedFrom,
+          effort: choice.effort,
+        },
+      );
+    }
+    return choice;
+  } catch (err) {
+    const error = toAppError("agent.model", err);
+    logError(error, err);
+    logger.error("Rejected the model choice for this turn", {
+      ...error,
+      chatId,
+    });
+    throw err;
+  }
+}
+
+/**
+ * Record which model answers: in the run trace, as run tags, and (through the
+ * stream) on the assistant message so the label survives a reload. If the API
+ * retried a declined request on a fallback model, `answeredBy` names the one
+ * that really answered.
+ */
+function stampAnswer(chatId: string, choice: ResolvedChoice) {
+  const base: AnswerInfo = {
+    model: choice.model.id,
+    effort: choice.effort,
+    ...(choice.clampedFrom ? { requestedEffort: choice.clampedFrom } : {}),
+  };
+  logger.info("Model for this turn", { chatId, ...base });
+  try {
+    void tags.add([
+      `model:${choice.model.id}`,
+      ...(choice.effort ? [`effort:${choice.effort}`] : []),
+    ]);
+  } catch (err) {
+    const error = toAppError("agent.tags", err);
+    logError(error, err);
+    logger.warn("Couldn't tag the run with the model", { ...error, chatId });
+  }
+
+  let answeredBy: string | undefined;
+  chat.setUIMessageStreamOptions({
+    messageMetadata: ({ part }) => {
+      if (part.type === "finish-step") {
+        const used = part.response.modelId;
+        if (used && used !== choice.model.providerModelId) answeredBy = used;
+        return undefined;
+      }
+      if (part.type === "start" || part.type === "finish") {
+        return { ...base, ...(answeredBy ? { answeredBy } : {}) };
+      }
+      return undefined;
+    },
+  });
+}

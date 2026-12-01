@@ -10,11 +10,13 @@ import {
   getSearchUsage,
   listMyChats,
   mintChatAccessToken,
+  setChatModel,
   startChatSession,
 } from "@/app/actions";
 import { ChatSidebar, MenuIcon } from "@/components/chat-sidebar";
 import { ErrorNotice } from "@/components/error-notice";
 import { Message } from "@/components/message";
+import { ModelPicker, type Choice } from "@/components/model-picker";
 import { UnsavedNotice } from "@/components/unsaved-notice";
 import { AGENT_PROBLEM_PART, CHAT_AGENT_ID } from "@/lib/chat-config";
 import { callAction, toAppError, type AppError } from "@/lib/errors";
@@ -40,11 +42,20 @@ export function ChatApp({
   chatId: initialChatId,
   initialMessages,
   initialChats,
+  initialChoice,
+  choiceWarning,
+  choiceError,
 }: {
   userEmail: string | null;
   chatId: string | null;
   initialMessages: UIMessage[];
   initialChats: ChatSummary[];
+  /** The model and effort this chat opens on (the default for a brand-new user). */
+  initialChoice: Choice;
+  /** The saved model was removed, so the chat opened on the default: say so. */
+  choiceWarning?: string;
+  /** The saved choice couldn't be read: shown in the composer with Debug info. */
+  choiceError?: AppError;
 }) {
   const router = useRouter();
   const [chatId, setChatId] = useState(initialChatId);
@@ -241,6 +252,9 @@ export function ChatApp({
             key={chatId}
             chatId={chatId}
             initialMessages={initialMessages}
+            initialChoice={initialChoice}
+            choiceWarning={choiceWarning}
+            choiceError={choiceError}
             onActivity={handleActivity}
             onAgentProblem={handleAgentProblem}
             usage={usage}
@@ -256,6 +270,9 @@ export function ChatApp({
 function ChatSession({
   chatId,
   initialMessages,
+  initialChoice,
+  choiceWarning,
+  choiceError,
   onActivity,
   onAgentProblem,
   usage,
@@ -264,6 +281,9 @@ function ChatSession({
 }: {
   chatId: string;
   initialMessages: UIMessage[];
+  initialChoice: Choice;
+  choiceWarning?: string;
+  choiceError?: AppError;
   /** Called when a reply starts and when a turn ends, so the sidebar can catch up. */
   onActivity: (phase: "started" | "finished") => void;
   /** Called when the agent reports that it couldn't save or load this chat. */
@@ -273,10 +293,31 @@ function ChatSession({
   usageError: AppError | null;
   onRetryUsage: () => void;
 }) {
+  // The model and effort for the next message. Sent with every turn as client
+  // data; the agent checks it against its own list and never trusts it.
+  const [choice, setChoice] = useState<Choice>(initialChoice);
+  const [saving, setSaving] = useState(false);
+  const [pickError, setPickError] = useState<AppError | null>(null);
+  const [warning, setWarning] = useState<AppError | null>(() =>
+    choiceWarning
+      ? {
+          scope: "client.model",
+          errorId: "n/a",
+          message: choiceWarning,
+          code: "model_removed",
+          at: new Date().toISOString(),
+        }
+      : null,
+  );
+
   const transport = useTriggerChatTransport<typeof cosmicChat>({
     task: CHAT_AGENT_ID,
     accessToken: ({ chatId }) => mintChatAccessToken(chatId),
     startSession: ({ chatId }) => startChatSession({ chatId }),
+    clientData: {
+      model: choice.modelId,
+      ...(choice.effort ? { effort: choice.effort } : {}),
+    },
   });
 
   const { messages, sendMessage, stop, status, error } = useChat({
@@ -326,6 +367,27 @@ function ChatSession({
       onActivity("finished");
     }
   }, [status, onActivity]);
+
+  // Switch model/effort. Shown at once, saved for this chat, and put back (with
+  // the reason on screen) if the save fails. Works while a reply streams: it
+  // applies to the next message.
+  async function pick(next: Choice) {
+    const before = choice;
+    setChoice(next);
+    setPickError(null);
+    setWarning(null);
+    setSaving(true);
+    const result = await callAction("client.setChatModel", () =>
+      setChatModel(chatId, next.modelId, next.effort),
+    );
+    setSaving(false);
+    if (!result.ok) {
+      setChoice(before);
+      setPickError(result.error);
+      return;
+    }
+    setChoice({ modelId: result.data.modelId, effort: result.data.effort });
+  }
 
   function send(text: string) {
     const trimmed = text.trim();
@@ -412,6 +474,12 @@ function ChatSession({
             aria-label="Message"
             className="field-sizing-content max-h-48 min-h-10 flex-1 resize-none bg-transparent px-3 py-2 outline-none"
           />
+          <ModelPicker
+            choice={choice}
+            onChange={(next) => void pick(next)}
+            streaming={busy}
+            saving={saving}
+          />
           {busy ? (
             <button
               type="button"
@@ -430,6 +498,30 @@ function ChatSession({
             </button>
           )}
         </form>
+        {warning && (
+          <ErrorNotice
+            className="mx-auto mt-2 max-w-3xl"
+            title="Model no longer available"
+            error={warning}
+            extra={{ "chat id": chatId }}
+            tone="warning"
+            onDismiss={() => setWarning(null)}
+          />
+        )}
+        {(pickError ?? choiceError) && (
+          <ErrorNotice
+            className="mx-auto mt-2 max-w-3xl"
+            title={
+              pickError
+                ? "Couldn't save the model choice"
+                : "Couldn't load this chat's model choice"
+            }
+            error={(pickError ?? choiceError)!}
+            extra={{ "chat id": chatId }}
+            tone="warning"
+            onDismiss={pickError ? () => setPickError(null) : undefined}
+          />
+        )}
         {usageError && (
           <ErrorNotice
             className="mx-auto mt-2 max-w-3xl"
