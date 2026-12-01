@@ -8,6 +8,7 @@ import {
   describeAnswer,
   describeFallback,
   getModel,
+  keyProviderOf,
   readAnswerInfo,
   resolveModel,
   resolveSaved,
@@ -38,6 +39,12 @@ describe("registry integrity", () => {
         assert.ok(EFFORTS.includes(level as never), `${model.id}: ${level}`);
         assert.ok(value && value.length > 0, `${model.id}: ${level} unmapped`);
       }
+    }
+  });
+
+  it("marks exactly the models that need the user's own key as free", () => {
+    for (const model of MODELS) {
+      assert.equal(model.free, keyProviderOf(model) !== null, model.id);
     }
   });
 

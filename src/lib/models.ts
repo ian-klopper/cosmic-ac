@@ -10,6 +10,8 @@
  * `server-only`.
  */
 
+import type { KeyProvider } from "./providers";
+
 /** How much work to put into a turn. Plain names for the UI live in `EFFORT_INFO`. */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
@@ -40,7 +42,12 @@ export const EFFORT_INFO: Record<
   },
 };
 
-export type Provider = "anthropic";
+export type Provider = "anthropic" | KeyProvider;
+
+/** The provider whose user-supplied key the model needs, or null (Claude uses the shared key). */
+export function keyProviderOf(model: ModelDef): KeyProvider | null {
+  return model.provider === "anthropic" ? null : model.provider;
+}
 
 export type ModelDef = {
   /** Our id. This is what the browser sends and what is saved on a chat. */
@@ -124,6 +131,86 @@ export const MODELS: readonly ModelDef[] = [
     supportsTools: true,
     supportsImages: true,
     efforts: ALL_EFFORTS,
+  },
+  // Free models (the user's own key). These rows were filled from the
+  // providers' public docs and have NOT been checked with a live call: free
+  // tiers, model ids and tool support change often. Re-check each against its
+  // provider before relying on it (see the PR notes).
+  {
+    id: "groq-gpt-oss-120b",
+    provider: "groq",
+    providerModelId: "openai/gpt-oss-120b",
+    label: "GPT-OSS 120B (Groq)",
+    shortLabel: "GPT-OSS 120B",
+    description: "Open-weight reasoning model on Groq's fast hardware.",
+    free: true,
+    supportsTools: true,
+    supportsImages: false,
+    efforts: { low: "low", medium: "medium", high: "high" },
+  },
+  {
+    id: "groq-llama-3-3-70b",
+    provider: "groq",
+    providerModelId: "llama-3.3-70b-versatile",
+    label: "Llama 3.3 70B (Groq)",
+    shortLabel: "Llama 3.3 70B",
+    description: "Fast general-purpose open model.",
+    free: true,
+    supportsTools: true,
+    supportsImages: false,
+    efforts: {},
+  },
+  {
+    id: "gemini-2-5-flash",
+    provider: "google",
+    providerModelId: "gemini-2.5-flash",
+    label: "Gemini 2.5 Flash",
+    shortLabel: "Gemini 2.5 Flash",
+    description: "Google's fast model. Effort sets its thinking budget.",
+    free: true,
+    supportsTools: true,
+    supportsImages: false,
+    // Gemini takes a thinking budget (tokens), not a level.
+    efforts: { low: "1024", medium: "8192", high: "24576" },
+  },
+  {
+    id: "openrouter-free",
+    provider: "openrouter",
+    providerModelId: "openrouter/free",
+    label: "OpenRouter free router",
+    shortLabel: "OpenRouter free",
+    description:
+      "OpenRouter picks a free model that can use tools. Which one answers can change.",
+    free: true,
+    supportsTools: true,
+    supportsImages: false,
+    efforts: {},
+  },
+  {
+    id: "mistral-small",
+    provider: "mistral",
+    providerModelId: "mistral-small-latest",
+    label: "Mistral Small",
+    shortLabel: "Mistral Small",
+    description:
+      "Mistral's small, quick model. Your key may need a plan with API access.",
+    free: true,
+    supportsTools: true,
+    supportsImages: false,
+    efforts: {},
+  },
+  {
+    id: "cerebras-gpt-oss-120b",
+    provider: "cerebras",
+    providerModelId: "gpt-oss-120b",
+    label: "GPT-OSS 120B (Cerebras)",
+    shortLabel: "GPT-OSS 120B (Cerebras)",
+    description:
+      "Very fast open-weight reasoning model. Trial credits, not a permanent free tier.",
+    free: true,
+    supportsTools: true,
+    supportsImages: false,
+    efforts: { low: "low", medium: "medium", high: "high" },
   },
 ];
 
