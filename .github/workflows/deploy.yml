@@ -6,8 +6,12 @@ name: Deploy
 #
 #   check  ->  migrate the database  ->  deploy the Trigger.dev agent
 #
-# dev  -> Supabase dev project  + Trigger.dev "staging" environment
-# main -> Supabase prod project + Trigger.dev "prod" environment
+# dev  -> Supabase dev project  + Trigger.dev project `cosmic-ac-dev` (its prod environment)
+# main -> Supabase prod project + Trigger.dev project `cosmic-ac`     (its prod environment)
+#
+# Dev gets its own Trigger.dev project instead of a "staging" environment,
+# because staging deploys need a paid Trigger.dev plan. Project refs are
+# identifiers, not secrets.
 #
 # Each branch uses its own GitHub Environment (Settings -> Environments), which
 # holds that environment's secrets. See "Deploying" in the README for setup.
@@ -86,7 +90,8 @@ jobs:
             exit 1
           fi
       # Uses the trigger.dev CLI pinned in package-lock.json, so CI and local match.
-      - name: Deploy the agent to Trigger.dev (${{ github.ref_name == 'main' && 'prod' || 'staging' }})
+      - name: Deploy the agent to Trigger.dev (${{ github.ref_name == 'main' && 'cosmic-ac' || 'cosmic-ac-dev' }})
         env:
           TRIGGER_ACCESS_TOKEN: ${{ secrets.TRIGGER_ACCESS_TOKEN }}
-        run: npx trigger deploy --env ${{ github.ref_name == 'main' && 'prod' || 'staging' }} --external-id "${{ github.sha }}"
+          TRIGGER_PROJECT_REF: ${{ github.ref_name == 'main' && 'proj_ejdmkdskqtwnufgpzhzj' || 'proj_qenmuwcajnfevsmzfvpr' }}
+        run: npx trigger deploy --env prod --project-ref "$TRIGGER_PROJECT_REF" --external-id "${{ github.sha }}"
