@@ -161,15 +161,15 @@ Locally, all three live in `.env.local`, which both Next.js and `trigger dev` re
 
 ## Scripts
 
-| Script                                                   | Does                                                            |
-| -------------------------------------------------------- | --------------------------------------------------------------- |
-| `npm run dev`                                            | Next.js dev server                                              |
-| `npm run dev:trigger`                                    | Trigger.dev dev worker (runs the chat agent locally)            |
-| `npm run build`                                          | Production build of the web app                                 |
-| `npm run lint`                                           | ESLint                                                          |
-| `npm run typecheck`                                      | Generate Next.js route types and run `tsc`                      |
-| `npm run format`                                         | Prettier (with Tailwind class sorting)                          |
-| `npm run deploy:trigger:staging` / `deploy:trigger:prod` | Deploy the agent by hand (normally the Deploy workflow does it) |
+| Script                                               | Does                                                            |
+| ---------------------------------------------------- | --------------------------------------------------------------- |
+| `npm run dev`                                        | Next.js dev server                                              |
+| `npm run dev:trigger`                                | Trigger.dev dev worker (runs the chat agent locally)            |
+| `npm run build`                                      | Production build of the web app                                 |
+| `npm run lint`                                       | ESLint                                                          |
+| `npm run typecheck`                                  | Generate Next.js route types and run `tsc`                      |
+| `npm run format`                                     | Prettier (with Tailwind class sorting)                          |
+| `npm run deploy:trigger:dev` / `deploy:trigger:prod` | Deploy the agent by hand (normally the Deploy workflow does it) |
 
 CI (`.github/workflows/ci.yml`) runs format check, lint, tests, typecheck and build on every pull request, and again before every deploy.
 
@@ -177,23 +177,23 @@ CI (`.github/workflows/ci.yml`) runs format check, lint, tests, typecheck and bu
 
 There are two environments, **dev** and **prod**. You never run deploy commands: you merge to a branch.
 
-|                              | Dev                                                                      | Prod                               |
-| ---------------------------- | ------------------------------------------------------------------------ | ---------------------------------- |
-| Branch                       | `dev`                                                                    | `main`                             |
-| Web app                      | Vercel preview of `dev` (stable URL `cosmic-ac-git-dev-…vercel.app`)     | Vercel production                  |
-| Agent                        | Trigger.dev project `proj_ejdmkdskqtwnufgpzhzj`, **staging** environment | same project, **prod** environment |
-| Database                     | Supabase project `cosmic-ac-dev`                                         | Supabase project `cosmic-ac`       |
-| GitHub Environment (secrets) | `development`                                                            | `production`                       |
+|                              | Dev                                                                                     | Prod                                                                                |
+| ---------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Branch                       | `dev`                                                                                   | `main`                                                                              |
+| Web app                      | Vercel preview of `dev` (stable URL `cosmic-ac-git-dev-…vercel.app`)                    | Vercel production                                                                   |
+| Agent                        | Trigger.dev project `cosmic-ac-dev` (`proj_qenmuwcajnfevsmzfvpr`), **prod** environment | Trigger.dev project `cosmic-ac` (`proj_ejdmkdskqtwnufgpzhzj`), **prod** environment |
+| Database                     | Supabase project `cosmic-ac-dev`                                                        | Supabase project `cosmic-ac`                                                        |
+| GitHub Environment (secrets) | `development`                                                                           | `production`                                                                        |
 
 What happens on each push:
 
 1. **Pull request** (into `dev` or `main`): CI runs (format, lint, tests, typecheck, build) and Vercel builds a preview. Nothing else deploys.
-2. **Merge to `dev`**: the _Deploy_ workflow (`.github/workflows/deploy.yml`) runs CI, then **migrates the dev database**, then **deploys the agent to Trigger.dev staging**. Vercel redeploys the dev URL at the same time.
+2. **Merge to `dev`**: the _Deploy_ workflow (`.github/workflows/deploy.yml`) runs CI, then **migrates the dev database**, then **deploys the agent to the Trigger.dev `cosmic-ac-dev` project**. Vercel redeploys the dev URL at the same time.
 3. **Merge `dev` into `main`** (a normal pull request): the same workflow runs against prod: CI, prod migrations, agent to Trigger.dev prod. Vercel promotes the web app.
 
 If a step fails, the workflow stops red (GitHub → Actions) and the later steps don't run: a failed migration never deploys the agent. To roll back, revert the commit and merge the revert (add a new migration if the database changed).
 
-The web app picks its Trigger.dev environment by its `TRIGGER_SECRET_KEY`: `tr_stg_…` on dev, `tr_prod_…` on prod. Never mix them.
+The web app picks its Trigger.dev environment by its `TRIGGER_SECRET_KEY`: the `cosmic-ac-dev` project's `tr_prod_…` key on dev, the `cosmic-ac` project's `tr_prod_…` key on prod. Both start with `tr_prod_`, so check which project the key came from. Never mix them.
 
 ### One-time setup
 
@@ -201,7 +201,7 @@ Do each of these once. Nothing here goes in the repo.
 
 **1. Supabase.** Prod is the existing project. Create a second project `cosmic-ac-dev` (same region). For each, copy the Redirect URLs and sign-in settings (Authentication), and use a **separate GitHub OAuth app** for dev (its callback URL is per project).
 
-**2. Trigger.dev** (dashboard → Environment Variables, once for **Staging** and once for **Prod**):
+**2. Trigger.dev** (dashboard → Environment Variables, once in the **`cosmic-ac-dev`** project (Prod environment) and once in the **`cosmic-ac`** project (Prod environment)):
 
 | Variable                                       | Value                                                                                                                  |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -214,20 +214,20 @@ Do each of these once. Nothing here goes in the repo.
 
 | Variable                                   | Production                               | Preview (scope it to branch `dev`, and set the same for all other previews) |
 | ------------------------------------------ | ---------------------------------------- | --------------------------------------------------------------------------- |
-| `TRIGGER_SECRET_KEY`                       | the Trigger.dev **prod** key `tr_prod_…` | the **staging** key `tr_stg_…`                                              |
+| `TRIGGER_SECRET_KEY`                       | the Trigger.dev **prod** key `tr_prod_…` | the **`cosmic-ac-dev`** project's **Prod** key `tr_prod_…`                  |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | prod project                             | dev project                                                                 |
-| `PROVIDER_KEY_ENCRYPTION_KEY`              | same as Trigger.dev prod                 | same as Trigger.dev staging                                                 |
+| `PROVIDER_KEY_ENCRYPTION_KEY`              | same as Trigger.dev prod                 | same as the `cosmic-ac-dev` Trigger.dev project                             |
 
 Giving all previews the dev values means a pull-request preview can never touch prod data. Vercel only reads new variables on the next deployment.
 
 **4. GitHub** (repo → Settings → Environments). Create `development` and `production`, each with these secrets:
 
-| Secret                  | Where it comes from                                                                                       |
-| ----------------------- | --------------------------------------------------------------------------------------------------------- |
-| `SUPABASE_ACCESS_TOKEN` | Supabase → Account → Access Tokens                                                                        |
-| `SUPABASE_DB_PASSWORD`  | the project's database password (Project Settings → Database)                                             |
-| `SUPABASE_PROJECT_REF`  | that project's reference id (Project Settings → General)                                                  |
-| `TRIGGER_ACCESS_TOKEN`  | the Trigger.dev API key for that environment (`tr_stg_…` for `development`, `tr_prod_…` for `production`) |
+| Secret                  | Where it comes from                                                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SUPABASE_ACCESS_TOKEN` | Supabase → Account → Access Tokens                                                                                                                           |
+| `SUPABASE_DB_PASSWORD`  | the project's database password (Project Settings → Database)                                                                                                |
+| `SUPABASE_PROJECT_REF`  | that project's reference id (Project Settings → General)                                                                                                     |
+| `TRIGGER_ACCESS_TOKEN`  | the Trigger.dev API key for that environment (the `cosmic-ac-dev` project's Prod key for `development`, the `cosmic-ac` project's Prod key for `production`) |
 
 Optionally require your approval on `production`, and under Settings → Branches require the `check` status on `dev` and `main`.
 
@@ -247,7 +247,7 @@ Failures are shown in the app with an expandable **Debug info** block (error id,
 - **`ApiClientMissingError` in Vercel logs:** `TRIGGER_SECRET_KEY` isn't set for that deployment. Set it and redeploy.
 - **`Missing SUPABASE_URL…`:** the Supabase variables aren't set for that deployment. Set them and redeploy.
 - **Sign-in returns to "That sign-in link is invalid or has expired":** the link was already used, expired, or (PKCE) was opened in a different browser. A redirect to the Site URL instead of `/auth/callback` means the callback URL isn't in Supabase's Redirect URLs.
-- **The chat shows "This conversation isn't being saved", or the sidebar stays empty after you've chatted:** the agent isn't saving. See the next item. Also note the agent runs in Trigger.dev, so deploying the web app alone doesn't change what it does: check that the Deploy workflow for that branch succeeded (GitHub → Actions), or run `npm run deploy:trigger:staging` by hand.
+- **The chat shows "This conversation isn't being saved", or the sidebar stays empty after you've chatted:** the agent isn't saving. See the next item. Also note the agent runs in Trigger.dev, so deploying the web app alone doesn't change what it does: check that the Deploy workflow for that branch succeeded (GitHub → Actions), or run `npm run deploy:trigger:dev` by hand.
 - **You deployed the agent but an existing chat still isn't saved:** a chat's agent run stays on the version it started with, so chats begun before a deploy keep running the old agent. Click **New chat** to get a run on the new version.
 - **Replies work but nothing is saved, and the run trace shows `Missing SUPABASE_URL or SUPABASE_SECRET_KEY` (or a `chat … does not exist` / permission error):** the Trigger.dev environment is missing the Supabase variables, or the migration hasn't been applied. Saving is best-effort, so the chat itself keeps working while it fails.
 - **No reply, and the run trace shows `invalid x-api-key`:** the agent's `ANTHROPIC_API_KEY` in Trigger.dev is wrong. A valid key starts with `sk-ant-` (from console.anthropic.com → API keys).
